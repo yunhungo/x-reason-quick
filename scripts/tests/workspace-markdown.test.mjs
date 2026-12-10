@@ -66,6 +66,16 @@ test('forward references and shared footnotes stay together when rendered', () =
     /<a href="https:\/\/example.org" target="_blank" rel="noopener noreferrer">来源<\/a>/);
 });
 
+test('numbered API citations open their source and leave escaped markers, inline code and Markdown links intact', () => {
+  const citations = [{ url: 'https://example.org/source', title: '来源' }];
+  const text = '结论[1]。\\[1] `[1]` [1](https://example.org/elsewhere) [2]';
+  const html = renderToStaticMarkup(createElement(MarkdownContent, { text, streaming: false, citations }));
+  assert.equal((html.match(/class="markdown-citation"/g) ?? []).length, 1);
+  assert.match(html, /href="https:\/\/example\.org\/source" target="_blank" rel="noopener noreferrer" title="来源" aria-label="引用 1：来源"/);
+  assert.match(html, /。\[1\] <code>\[1\]<\/code>/);
+  assert.match(html, /href="https:\/\/example\.org\/elsewhere"[^>]+>1<\/a> \[2\]/);
+});
+
 function observeParser(t) {
   const processor = Object.getPrototypeOf(unified());
   const original = processor.parse;

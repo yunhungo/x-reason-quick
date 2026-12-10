@@ -54,7 +54,7 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   const citations = useAuiState((s) => selectCitations(s.message.content));
 
   return <MessagePrimitive.Root className='conversation-message' role='group' aria-label={user ? '你' : '助手'}
-    data-role={role} data-message-id={messageId} data-settled={!running || undefined}>
+    data-role={role} data-message-id={messageId} data-settled={!running || undefined} tabIndex={-1}>
     {user && <div className='chat-files message-files'><MessagePrimitive.Attachments>{() => <ChatAttachment />}</MessagePrimitive.Attachments></div>}
     {quotes && quotes.length > 0 && <div className='message-quotes' role='group' aria-label='引用内容'>
       {quotes.map((quote, index) => <MessageQuoteCard key={index} quote={quote} onJump={onJumpQuote} />)}

@@ -10,6 +10,11 @@ import type { SearchSource } from '@/extension/workspace/search-activity';
 
 type Reference = { number: number; source: SearchSource };
 type Insertion = { start: number; end: number; reference: Reference };
+const citationMarker = /\[(?:citation:)?([1-9]\d*)\]/g;
+
+export function hasCitationMarker(text: string) {
+  return /\[(?:citation:)?[1-9]\d*\]/.test(text);
+}
 
 function badge({ source, number }: Reference): Element {
   const title = source.title || source.url;
@@ -35,7 +40,7 @@ function decorateText(node: Text, source: string, refs: readonly Reference[],
   const text = node.value;
   const marks: Insertion[] = [];
   let rawCursor = 0;
-  for (const match of text.matchAll(/\[citation:([1-9]\d*)\]/g)) {
+  for (const match of text.matchAll(citationMarker)) {
     const reference = refs[Number(match[1]) - 1];
     const at = raw.indexOf(match[0], rawCursor);
     if (at < 0) continue;

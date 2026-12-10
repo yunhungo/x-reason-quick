@@ -15,7 +15,7 @@ import { MarkdownCode } from './MarkdownCode';
 import { markdownCodeContext } from './markdown-code-context';
 import { markdownMathHandlers } from './markdown-math';
 import { remarkChatMath } from './remark-chat-math';
-import { rehypeCitations } from './markdown-citations';
+import { hasCitationMarker, rehypeCitations } from './markdown-citations';
 
 const components: Components = {
   a: ({ href, children, title, 'aria-label': label }) => href
@@ -53,7 +53,7 @@ export const MarkdownBlock = memo(function MarkdownBlock({ source, settled, offs
     if (!citations?.length) return rehypePlugins;
     const local = citationAnchors?.filter((anchor) => anchor.offset > offset && anchor.offset <= offset + source.length)
       .map((anchor) => ({ ...anchor, offset: anchor.offset - offset })) ?? [];
-    return local.length || source.includes('[citation:') ? [...rehypePlugins, [rehypeCitations, citations, local]] : rehypePlugins;
+    return local.length || hasCitationMarker(source) ? [...rehypePlugins, [rehypeCitations, citations, local]] : rehypePlugins;
   }, [citationAnchors, citations, offset, source]);
   return <div className='markdown-block' data-settled={settled || undefined}>
     <markdownCodeContext.Provider value={codeContext}>

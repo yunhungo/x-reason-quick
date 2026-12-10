@@ -112,6 +112,8 @@ test('selection captures an exact occurrence and jump opens reasoning, scrolls t
   feed.scrollTop = 50;
   const scrolls = [];
   feed.scrollTo = (options) => scrolls.push(options);
+  let focusOptions;
+  reply.focus = (options) => { focusOptions = options; };
   reply.getBoundingClientRect = () => rect(150, 250);
   const highlights = new Map();
   const timers = new Map();
@@ -152,6 +154,7 @@ test('selection captures an exact occurrence and jump opens reasoning, scrolls t
   assert.equal(highlight.range.endOffset, 7);
   assert.equal(target.dataset.quoteTarget, 'true');
   assert.deepEqual(scrolls, [{ top: 339, behavior: 'auto' }]);
+  assert.deepEqual(focusOptions, { preventScroll: true });
 
   reduceMotion = false;
   assert.equal(jumpToQuotedSource(transcript, { text: 'the exact passage', messageId: quote.messageId }, () => ended.push('second')), true);

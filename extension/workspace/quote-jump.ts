@@ -84,6 +84,7 @@ export function jumpToQuotedSource(transcript: HTMLElement, quote: MessageQuote,
   const height = Math.max(0, bottom - top);
   const rect = range?.getBoundingClientRect();
   const passage = rect && (rect.width || rect.height) ? rect : target.getBoundingClientRect();
+  message.focus({ preventScroll: true });
   feed.scrollTo({
     top: feed.scrollTop + passage.top + Math.min(passage.height, height) / 2 - (top + height / 2),
     behavior: view.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
