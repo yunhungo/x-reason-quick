@@ -4,6 +4,7 @@
  * @author yunhungo
  */
 import { memo, useLayoutEffect, useMemo, useRef } from 'react';
+import 'katex/dist/katex.min.css';
 import { MarkdownBlockGroup } from './MarkdownBlockGroup';
 import { advanceMarkdownBlocks, createIncrementalMarkdownSplitter } from './markdown-blocks';
 import { useDoubleBufferedText } from './useDoubleBufferedText';

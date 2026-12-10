@@ -1,6 +1,6 @@
 /**
  * @created 2026-12-07
- * @description 验证流式 Markdown 分块、GFM 渲染安全和代码高亮缓存
+ * @description 验证流式 Markdown 分块、GFM 与公式渲染和代码高亮缓存
  * @author yunhungo
  */
 import assert from 'node:assert/strict';
@@ -175,6 +175,69 @@ test('GFM alignment and highlighting render classes with no inline styles or uns
   assert.match(html, /class="hljs-keyword"/);
   assert.match(html, /&lt;b&gt;markup&lt;\/b&gt;/);
   assert.doesNotMatch(html, /<style| style=|<script|window\.bad|javascript:|<img/);
+});
+
+test('RMSNorm chat renders inline, same-line display, and multiline display math', () => {
+  const text = [
+    String.raw`给定输入向量 $x \in \mathbb{R}^n$：`,
+    String.raw`$$ \text{RMSNorm}(x) = \frac{x}{\text{RMS}(x)} \cdot \gamma $$`,
+    ['$$', String.raw`\text{RMS}(x) = \sqrt{\frac{1}{n}\sum_{i=1}^{n} x_i^2 + \epsilon}`, '$$'].join('\n'),
+  ].join('\n\n');
+  const html = renderToStaticMarkup(createElement(MarkdownContent, { text, streaming: false }));
+  assert.match(html, /给定输入向量 <span class="katex">/);
+  assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
+  assert.match(html, /<mfrac>/);
+  assert.match(html, /<msqrt>/);
+  assert.doesNotMatch(html, /\$\$/);
+});
+
+test('streamed display math stays together across Markdown-like lines', () => {
+  const intro = '公式如下。\n\n';
+  const formula = '$$\n\\begin{aligned}\n\na &= b \\\\\n- c &= d\n\\end{aligned}\n$$\n\n';
+  const text = `${intro}${formula}后续正文。\n`;
+  let state = createIncrementalMarkdownSplitter();
+  for (let end = 1; end <= text.length; end++) {
+    state = advanceMarkdownBlocks(state, text.slice(0, end), true);
+    assert.ok(state.settled.every((block) => block === intro || block === formula));
+  }
+  assert.deepEqual(state.settled, [intro, formula]);
+  assert.equal(state.active, '后续正文。\n');
+  assert.match(renderToStaticMarkup(createElement(MarkdownContent, { text, streaming: true })), /class="katex-display"/);
+});
+
+test('math preserves literal dollars and code, and recovers from invalid or untrusted TeX', () => {
+  const text = [
+    String.raw`Prices: $5 and $10. Escaped: \$20. Markdown example: ` + '`$x_i$`.',
+    '```text\n$$ x^2 $$\n```',
+    String.raw`$\frac{$ and $\href{https://example.org}{x}$`,
+    String.raw`Then $\gamma$ works.`,
+  ].join('\n\n');
+  const html = renderToStaticMarkup(createElement(MarkdownContent, { text, streaming: false }));
+  assert.match(html, /Prices: \$5 and \$10\. Escaped: \$20/);
+  assert.match(html, /<code>\$x_i\$<\/code>/);
+  assert.match(html, /<code[^>]*>\$\$ x\^2 \$\$<\/code>/);
+  assert.match(html, /class="katex-error"/);
+  assert.doesNotMatch(html, /href="https:\/\/example\.org/);
+  assert.match(html, /Then <span class="katex">/);
+});
+
+test('backslash-delimited math renders inline and on its own line without splitting streamed equations', () => {
+  const intro = String.raw`这里有 \(x_i^2\) 和代码 ` + '`\\(x\\)`。\n\n';
+  const formula = ['\\[', '\\begin{aligned}', '', String.raw`a &= b \\[4pt]`, 'c &= d', '\\end{aligned}', '\\]', '', ''].join('\n');
+  const text = `${intro}${formula}结束。\n`;
+  let state = createIncrementalMarkdownSplitter();
+  for (let end = 1; end <= text.length; end++) {
+    state = advanceMarkdownBlocks(state, text.slice(0, end), true);
+    assert.ok(state.settled.every((block) => block === intro || block === formula));
+  }
+  assert.deepEqual(state.settled, [intro, formula]);
+  const html = renderToStaticMarkup(createElement(MarkdownContent, { text, streaming: true }));
+  assert.match(html, /这里有 <span class="katex">/);
+  assert.match(html, /<code>\\\(x\\\)<\/code>/);
+  assert.match(html, /class="katex-display"/);
+  assert.doesNotMatch(html, /katex-error/);
+  const singleLine = renderToStaticMarkup(createElement(MarkdownContent, { text: String.raw`\[a=b\]`, streaming: false }));
+  assert.match(singleLine, /class="katex-display"/);
 });
 
 test('an open fence renders plain text and switches to highlights as soon as it closes', async () => {

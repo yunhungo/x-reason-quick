@@ -1,6 +1,6 @@
 /*
  * @created 2026-12-07
- * @description 定义助手正文标题、列表、引用和表格的阅读排版
+ * @description 定义助手正文标题、列表、引用、表格和数学公式的阅读排版
  * @author yunhungo
  */
 .markdown-content {
@@ -77,4 +77,16 @@
   .markdown-align-left { text-align: left; }
   .markdown-align-center { text-align: center; }
   .markdown-align-right { text-align: right; }
+
+  .katex-display {
+    margin-block: 0 .88em;
+    padding-block: .2em;
+    overflow-x: auto;
+    overflow-y: hidden;
+
+    > .katex {
+      inline-size: max-content;
+      min-inline-size: 100%;
+    }
+  }
 }

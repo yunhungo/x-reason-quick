@@ -1,6 +1,6 @@
 /**
  * @created 2026-12-07
- * @description 安全渲染并记忆独立的 GFM 消息块
+ * @description 安全渲染并记忆含数学公式的 GFM 消息块
  * @author yunhungo
  */
 import { memo, useMemo } from 'react';
@@ -10,6 +10,8 @@ import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { MarkdownCode } from './MarkdownCode';
 import { markdownCodeContext } from './markdown-code-context';
+import { markdownMathHandlers } from './markdown-math';
+import { remarkChatMath } from './remark-chat-math';
 
 const components: Components = {
   a: ({ href, children }) => href
@@ -33,7 +35,8 @@ function tableAlignmentClasses() {
   return (tree: Root) => visit(tree);
 }
 
-const remarkPlugins = [remarkGfm];
+const remarkPlugins = [remarkGfm, remarkChatMath];
+const remarkRehypeOptions = { handlers: markdownMathHandlers };
 const rehypePlugins = [tableAlignmentClasses];
 const disallowedElements = ['img'];
 const safeUrl = (url: string) => /^https?:\/\//i.test(url) ? url : undefined;
@@ -43,7 +46,7 @@ export const MarkdownBlock = memo(function MarkdownBlock({ source, settled }: { 
   return <div className='markdown-block' data-settled={settled || undefined}>
     <markdownCodeContext.Provider value={codeContext}>
       <ReactMarkdown skipHtml disallowedElements={disallowedElements} urlTransform={safeUrl}
-        remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+        remarkPlugins={remarkPlugins} remarkRehypeOptions={remarkRehypeOptions} rehypePlugins={rehypePlugins} components={components}>
         {source}
       </ReactMarkdown>
     </markdownCodeContext.Provider>

@@ -7,8 +7,9 @@ import type { Nodes, RootContent } from 'mdast';
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { remarkChatMath } from './remark-chat-math';
 
-const parser = unified().use(remarkParse).use(remarkGfm).freeze();
+const parser = unified().use(remarkParse).use(remarkGfm).use(remarkChatMath).freeze();
 const lineBreak = /\r\n?|\n/g;
 const fenceOpening = /^ {0,3}(`{3,}|~{3,})/;
 const fenceClosing = /^ {0,3}(`{3,}|~{3,})[\t ]*$/;
