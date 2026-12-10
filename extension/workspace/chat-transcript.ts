@@ -8,6 +8,7 @@ import type { WorkspaceMessage } from './agent';
 import { historyPart, messageMetadata, settleStoredSearch } from './conversation-history';
 import type { HistoryMessage } from './conversation-history';
 import { hasSearchActivity } from './search-activity';
+import { sdkCitationAnchors } from './citation-anchors';
 
 type SavedAttachment = CompleteAttachment & { bytes?: number; storedTextSize?: boolean };
 
@@ -16,9 +17,15 @@ function visibleMessage({ id, role, parts, metadata }: WorkspaceMessage): Histor
   const citations = new Map<string, Extract<HistoryMessage['parts'][number], { type: 'source-url' }>>();
   const content = parts.flatMap((part): HistoryMessage['parts'] => {
     if (part.type === 'text' && part.text.trim()) {
-      if (role === 'user' && part.providerMetadata?.dsquick) {
+      if ((role === 'user' && part.providerMetadata?.dsquick) ||
+          (role === 'assistant' && part.providerMetadata?.dsquickCitations)) {
         const result = historyPart.safeParse(part);
         if (result.success) return [result.data];
+      }
+      if (role === 'assistant' && part.providerMetadata) {
+        const anchors = sdkCitationAnchors(part.text, part.providerMetadata.anthropic?.citations,
+          part.providerMetadata.openai?.annotations);
+        if (anchors.length) return [{ type: 'text', text: part.text, providerMetadata: { dsquickCitations: { anchors } } }];
       }
       return [{ type: 'text', text: part.text }];
     }
@@ -109,7 +116,10 @@ export function toThreadMessage({ id, role, parts, metadata }: HistoryMessage): 
     } else if (role === 'assistant' && part.type === 'reasoning') {
       content.push({ type: 'reasoning', text: part.text });
     } else if (file) attachments.push(file);
-    else if (part.type === 'text') content.push({ type: 'text', text: part.text });
+    else if (part.type === 'text') {
+      const citations = role === 'assistant' ? part.providerMetadata?.dsquickCitations : undefined;
+      content.push({ type: 'text', text: part.text, ...(citations && { providerMetadata: { dsquickCitations: citations } }) });
+    }
   });
   return { id, role, content, attachments, createdAt: metadata?.createdAt ? new Date(metadata.createdAt) : undefined,
     metadata: { custom: metadata } };

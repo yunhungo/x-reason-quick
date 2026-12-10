@@ -5,10 +5,13 @@
  */
 import { APICallError } from 'ai';
 import type { LanguageModelMiddleware } from 'ai';
+import type { LanguageModelV3StreamPart } from '@ai-sdk/provider';
 import { z } from 'zod';
 import { tokenCount } from './request-usage';
 import { SearchActivityBatch, searchActivityUpdate, searchURLSchema } from './search-activity';
 import type { SearchActivityStep, SearchActivityUpdate } from './search-activity';
+import { citationOffsets, maxCitationAnchors } from './citation-anchors';
+import type { CitationAnchor } from './citation-anchors';
 
 export const deepSeekWebTools = ['deepseek_web_search', 'deepseek_read_url'] as const;
 const searchField = /\b(?:deepseek_(?:web_search|read_url)|web[_ -]?search(?:[_ -]options|_\d+)?)\b|联网搜索/i;
@@ -49,7 +52,10 @@ export function rejectsSearch(error: unknown) {
 }
 
 const webLink = z.object({ url: searchURLSchema, title: z.string().nullish() });
-const citation = z.object({ type: z.literal('url_citation'), url_citation: webLink });
+const citation = z.object({ type: z.literal('url_citation'), url_citation: webLink.extend({
+  start_index: z.number().int().nonnegative().optional().catch(undefined),
+  end_index: z.number().int().positive().optional().catch(undefined),
+}) });
 const chatAnnotations = z.object({ annotations: z.array(z.unknown()).nullish().catch(undefined) });
 const responsesSearchItem = z.object({ type: z.literal('web_search_call'), id: z.string(), action: z.unknown() });
 
@@ -119,6 +125,9 @@ export const chatCitations: LanguageModelMiddleware = {
     const seen = new Set<string>();
     const titles = new Map<string, string>();
     const untitled = new Set<string>();
+    const positions = new Map<string, CitationAnchor>();
+    const textParts = new Map<string, string>();
+    const endings: Extract<LanguageModelV3StreamPart, { type: 'text-end' }>[] = [];
     let searchRequested = false;
     let searchCalls: number | undefined;
     return { ...result, stream: result.stream.pipeThrough(new TransformStream({
@@ -127,11 +136,29 @@ export const chatCitations: LanguageModelMiddleware = {
           for (const url of untitled) {
             controller.enqueue({ type: 'source', sourceType: 'url', id: crypto.randomUUID(), url, title: titles.get(url) });
           }
+          // Annotations may arrive in the final provider chunk, after the text deltas.
+          let start = 0;
+          const byPart = new Map<string, CitationAnchor[]>();
+          if (positions.size) {
+            const anchors = [...positions.values()];
+            for (const [id, text] of textParts) {
+              const points = Array.from(text);
+              byPart.set(id, citationOffsets(points, anchors, start));
+              start += points.length;
+            }
+          }
+          for (const ending of endings.splice(0)) {
+            const anchors = byPart.get(ending.id);
+            controller.enqueue(anchors?.length ? { ...ending, providerMetadata: { ...ending.providerMetadata,
+              dsquickCitations: { anchors } } } : ending);
+          }
           controller.enqueue(searchRequested ? { ...part, providerMetadata: { ...part.providerMetadata,
             dsquick: { ...part.providerMetadata?.dsquick, searchRequested: true,
               ...(searchCalls !== undefined && { searchCalls }) } } } : part);
           return;
         }
+        if (part.type === 'text-delta') textParts.set(part.id, (textParts.get(part.id) ?? '') + part.delta);
+        if (part.type === 'text-end') { endings.push(part); return; }
         if (part.type !== 'raw') { controller.enqueue(part); return; }
         // Skip Zod parsing for plain text/reasoning token chunks on the high-frequency stream path.
         const raw = part.rawValue;
@@ -180,7 +207,12 @@ export const chatCitations: LanguageModelMiddleware = {
         if (updates.length) controller.enqueue({ type: 'raw', rawValue: new SearchActivityBatch(updates) });
         for (const item of [...(delta?.annotations ?? []), ...(choice?.message?.annotations ?? [])]) {
           const link = citation.safeParse(item).data?.url_citation;
-          if (!link || seen.has(link.url)) continue;
+          if (!link) continue;
+          const { start_index: start, end_index: end, url } = link;
+          if (start !== undefined && end !== undefined && start < end && positions.size < maxCitationAnchors) {
+            positions.set(`${end}:${url}`, { offset: end, url });
+          }
+          if (seen.has(url)) continue;
           const suppliedTitle = link.title?.trim();
           const title = suppliedTitle && suppliedTitle !== link.url ? suppliedTitle : titles.get(link.url);
           if (!title) { untitled.add(link.url); continue; }
@@ -188,6 +220,9 @@ export const chatCitations: LanguageModelMiddleware = {
           seen.add(link.url);
           controller.enqueue({ type: 'source', sourceType: 'url', id: crypto.randomUUID(), url: link.url, title });
         }
+      },
+      flush(controller) {
+        for (const ending of endings) controller.enqueue(ending);
       },
     })) };
   },

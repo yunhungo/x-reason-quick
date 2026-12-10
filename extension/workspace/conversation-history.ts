@@ -10,6 +10,7 @@ import { connectionSchema, serviceTierSchema, thinkingLevelSchema } from './conf
 import type { Connection, ServiceTier, ThinkingLevel } from './config';
 import { maxQuoteLength, maxQuotes } from './quote-reply';
 import { failPendingSearchSteps, hasSearchActivity, searchURLSchema, validatedSearchSteps } from './search-activity';
+import { citationAnchorsSchema } from './citation-anchors';
 
 export const historyPrefix = 'workspaceConversation:';
 const fileMetadata = z.object({ dsquick: z.object({
@@ -51,7 +52,9 @@ export const messageMetadata = z.object({
 const textPart = z.object({
   type: z.literal('text'),
   text: z.string(),
-  providerMetadata: fileMetadata.optional(),
+  providerMetadata: fileMetadata.partial().extend({
+    dsquickCitations: z.object({ anchors: citationAnchorsSchema }).optional().catch(undefined),
+  }).optional(),
 });
 const imagePart = z.object({
   type: z.literal('file'),
@@ -125,7 +128,7 @@ export async function saveHistory(profileId: string, id: string, revision: strin
     const prompt = parts.find((part) => part.type === 'text' && !part.providerMetadata);
     const attachment = parts[0];
     const first = prompt?.type === 'text' ? prompt.text :
-      (attachment?.type === 'file' ? attachment.filename : attachment?.type === 'text' ? attachment.providerMetadata?.dsquick.filename : undefined) ?? '';
+      (attachment?.type === 'file' ? attachment.filename : attachment?.type === 'text' ? attachment.providerMetadata?.dsquick?.filename : undefined) ?? '';
     const title = Array.from(first.trim().replace(/\s+/g, ' ')).slice(0, 42).join('') || '新对话';
     const record = historyRecord.parse({ id, profileId, revision: crypto.randomUUID(), title, ...options,
       messages: messages.map(settleStoredSearch), updated: Date.now() });

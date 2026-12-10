@@ -177,6 +177,25 @@ test('cited sources remain clickable through history, and invalid or duplicate U
   ]);
 });
 
+test('Messages and Responses citations persist only safe display anchors', () => {
+  const link = 'https://example.org/primary';
+  const record = stored([{ role: 'assistant', id: 'reply', parts: [
+    { type: 'text', text: '第一句。\n', providerMetadata: { anthropic: { citations: [
+      { type: 'web_search_result_location', url: link, encrypted_index: 'provider-only' },
+      { type: 'web_search_result_location', url: 'javascript:alert(0)' },
+    ] } } },
+    { type: 'text', text: '🧪下一句。', providerMetadata: { openai: { annotations: [
+      { type: 'url_citation', start_index: 1, end_index: 5, url: link },
+      { type: 'url_citation', start_index: 0, end_index: 99, url: link },
+    ] } } },
+  ] }]);
+  assert.deepEqual(toThreadMessage(record[0]).content.map((part) => part.providerMetadata), [
+    { dsquickCitations: { anchors: [{ offset: 4, url: link }] } },
+    { dsquickCitations: { anchors: [{ offset: 6, url: link }] } },
+  ]);
+  assert.doesNotMatch(JSON.stringify(record), /provider-only|javascript:/);
+});
+
 test('reasoning and per-request metadata survive storage without retaining opaque reasoning data', () => {
   const metadata = { model: 'deepseek-flash', provider: 'deepseek', effort: 'high', durationMs: 42,
     inputTokens: 200, outputTokens: 100, totalTokens: 300, cacheReadTokens: 150, cacheWriteTokens: 0, reasoningTokens: 75 };

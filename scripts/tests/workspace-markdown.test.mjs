@@ -1,6 +1,6 @@
 /**
  * @created 2026-12-07
- * @description 验证流式 Markdown 分块、GFM 与公式渲染和代码高亮缓存
+ * @description 验证流式 Markdown 分块、GFM 与公式渲染及代码高亮缓存
  * @author yunhungo
  */
 import assert from 'node:assert/strict';
@@ -246,6 +246,19 @@ test('Mermaid waits for its closing fence and ordinary code keeps its code view'
   assert.doesNotMatch(render(text), /class="mermaid-diagram"/);
   assert.match(render(text + '```'), /class="mermaid-diagram"/);
   assert.doesNotMatch(render(text.replace('mermaid', 'text') + '```'), /class="mermaid-diagram"/);
+});
+
+test('inline citations use documented offsets and resolve known markers without touching code or unknown markers', () => {
+  const prefix = '前一段。\n\n'.repeat(36);
+  const claim = '🧪 这是来源二支持的结论。';
+  const text = prefix + `${claim} 接着解释。[citation:1] [citation:9] ` + '`[citation:1]` ' + String.raw`\[citation:1]`;
+  const citations = [{ url: 'https://example.org/first', title: '第一份资料' }, { url: 'https://example.org/second' }];
+  const citationAnchors = [{ offset: prefix.length + claim.length, url: citations[1].url }];
+  const html = renderToStaticMarkup(createElement(MarkdownContent, { text, streaming: false, citations, citationAnchors }));
+  assert.match(html, /结论。<sup class="markdown-citation"><a href="https:\/\/example\.org\/second"[^>]*>2<\/a><\/sup> 接着解释。/);
+  assert.match(html, /解释。<sup class="markdown-citation"><a href="https:\/\/example\.org\/first"[^>]*>1<\/a><\/sup>/);
+  assert.match(html, /\[citation:9\] <code>\[citation:1\]<\/code> \[citation:1\]/);
+  assert.equal((html.match(/class="markdown-citation"/g) ?? []).length, 2);
 });
 
 test('an open fence renders plain text and switches to highlights as soon as it closes', async () => {

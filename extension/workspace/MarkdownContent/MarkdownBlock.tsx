@@ -8,14 +8,18 @@ import type { Root, RootContent } from 'hast';
 import ReactMarkdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { PluggableList } from 'unified';
+import type { CitationAnchor } from '@/extension/workspace/citation-anchors';
+import type { SearchSource } from '@/extension/workspace/search-activity';
 import { MarkdownCode } from './MarkdownCode';
 import { markdownCodeContext } from './markdown-code-context';
 import { markdownMathHandlers } from './markdown-math';
 import { remarkChatMath } from './remark-chat-math';
+import { rehypeCitations } from './markdown-citations';
 
 const components: Components = {
-  a: ({ href, children }) => href
-    ? <a href={href} target='_blank' rel='noopener noreferrer'>{children}</a>
+  a: ({ href, children, title, 'aria-label': label }) => href
+    ? <a href={href} target='_blank' rel='noopener noreferrer' title={title} aria-label={label}>{children}</a>
     : <span>{children}</span>,
   pre: MarkdownCode,
   table: ({ children }) => <div className='markdown-table-wrap' tabIndex={0} role='region' aria-label='表格'><table>{children}</table></div>,
@@ -40,13 +44,21 @@ const remarkRehypeOptions = { handlers: markdownMathHandlers };
 const rehypePlugins = [tableAlignmentClasses];
 const disallowedElements = ['img'];
 const safeUrl = (url: string) => /^https?:\/\//i.test(url) ? url : undefined;
+type Props = { source: string; settled: boolean; offset: number;
+  citations?: readonly SearchSource[]; citationAnchors?: readonly CitationAnchor[] };
 
-export const MarkdownBlock = memo(function MarkdownBlock({ source, settled }: { source: string; settled: boolean }) {
+export const MarkdownBlock = memo(function MarkdownBlock({ source, settled, offset, citations, citationAnchors }: Props) {
   const codeContext = useMemo(() => ({ source, settled }), [source, settled]);
+  const plugins = useMemo<PluggableList>(() => {
+    if (!citations?.length) return rehypePlugins;
+    const local = citationAnchors?.filter((anchor) => anchor.offset > offset && anchor.offset <= offset + source.length)
+      .map((anchor) => ({ ...anchor, offset: anchor.offset - offset })) ?? [];
+    return local.length || source.includes('[citation:') ? [...rehypePlugins, [rehypeCitations, citations, local]] : rehypePlugins;
+  }, [citationAnchors, citations, offset, source]);
   return <div className='markdown-block' data-settled={settled || undefined}>
     <markdownCodeContext.Provider value={codeContext}>
       <ReactMarkdown skipHtml disallowedElements={disallowedElements} urlTransform={safeUrl}
-        remarkPlugins={remarkPlugins} remarkRehypeOptions={remarkRehypeOptions} rehypePlugins={rehypePlugins} components={components}>
+        remarkPlugins={remarkPlugins} remarkRehypeOptions={remarkRehypeOptions} rehypePlugins={plugins} components={components}>
         {source}
       </ReactMarkdown>
     </markdownCodeContext.Provider>

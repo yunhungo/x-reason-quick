@@ -4,7 +4,7 @@
  * @author yunhungo
  */
 import { ActionBarPrimitive, MessagePartPrimitive, MessagePrimitive, useAuiState } from '@assistant-ui/react';
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { ChatAttachment } from '@/extension/workspace/ChatAttachment/ChatAttachment';
 import { ChatTime } from '@/extension/workspace/ChatTime/ChatTime';
 import { MarkdownContent } from '@/extension/workspace/MarkdownContent/MarkdownContent';
@@ -15,6 +15,8 @@ import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon
 import type { MessageMetadata, MessageQuote } from '@/extension/workspace/conversation-history';
 import type { ModelPricing } from '@/extension/workspace/pricing';
 import { validatedSearchSteps } from '@/extension/workspace/search-activity';
+import { citationAnchorsSchema } from '@/extension/workspace/citation-anchors';
+import { createCitationSelector } from './message-citation-sources';
 import { MessageCitations } from './MessageCitations';
 import { MessageQuoteCard } from './MessageQuoteCard';
 import './ConversationMessage.scss';
@@ -48,6 +50,8 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   const copied = useAuiState((s) => s.message.isCopied);
   const hasAnswer = useAuiState((s) => s.message.content.some((part) => part.type === 'text' && Boolean(part.text.trim())));
   const user = role === 'user';
+  const [selectCitations] = useState(createCitationSelector);
+  const citations = useAuiState((s) => selectCitations(s.message.content));
 
   return <MessagePrimitive.Root className='conversation-message' role='group' aria-label={user ? '你' : '助手'}
     data-role={role} data-message-id={messageId} data-settled={!running || undefined}>
@@ -64,10 +68,12 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
         }
         if (part.type !== 'text') return null;
         if (user) return <p className='user-text'><MessagePartPrimitive.Text /></p>;
-        return <MarkdownContent text={part.text} streaming={part.status.type === 'running'} />;
+        const anchors = part.providerMetadata?.dsquickCitations?.anchors;
+        return <MarkdownContent text={part.text} streaming={part.status.type === 'running'} citations={citations}
+          citationAnchors={anchors === undefined ? undefined : citationAnchorsSchema.safeParse(anchors).data} />;
       }}
     </MessagePrimitive.Parts></div>
-    {!user && hasAnswer && <MessageCitations />}
+    {!user && hasAnswer && <MessageCitations citations={citations} />}
     <footer className='message-meta'>
       {typeof createdAt === 'number' && <ChatTime value={createdAt} />}
       {searchUnavailable && <span>当前接口不支持搜索，本条为普通回复</span>}

@@ -78,6 +78,27 @@
   .markdown-align-center { text-align: center; }
   .markdown-align-right { text-align: right; }
 
+  .markdown-citation {
+    margin-inline-start: .24em;
+    font-size: .72em;
+    line-height: 0;
+
+    a {
+      display: inline-block;
+      min-inline-size: 1.45em;
+      padding-inline: .32em;
+      border-radius: .5em;
+      background: var(--surface-subtle);
+      color: var(--accent);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.35;
+      text-align: center;
+      text-decoration: none;
+
+      &:hover, &:focus-visible { background: var(--hover); }
+    }
+  }
+
   .katex-display {
     margin-block: 0 .88em;
     padding-block: .2em;

@@ -3,34 +3,16 @@
  * @description 将回答引用整理为可独立订阅的安全来源胶囊
  * @author yunhungo
  */
-import { useAuiState } from '@assistant-ui/react';
-import type { ThreadMessage } from '@assistant-ui/react';
 import { memo, useId, useState } from 'react';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
-import { searchHostname, searchURLSchema } from '@/extension/workspace/search-activity';
+import { searchHostname } from '@/extension/workspace/search-activity';
 import type { SearchSource } from '@/extension/workspace/search-activity';
 
 const previewSize = 4;
 
-export const MessageCitations = memo(function MessageCitations() {
+export const MessageCitations = memo(function MessageCitations({ citations }: { citations: readonly SearchSource[] }) {
   const listId = useId();
   const [expanded, setExpanded] = useState(false);
-  const [selectCitations] = useState(() => {
-    let previous: SearchSource[] = [];
-    return (content: ThreadMessage['content']) => {
-      const byURL = new Map<string, SearchSource>();
-      for (const part of content) {
-        if (part.type !== 'source' || part.sourceType !== 'url' || !searchURLSchema.safeParse(part.url).success) continue;
-        const existing = byURL.get(part.url);
-        if (!existing?.title) byURL.set(part.url, { url: part.url, title: part.title?.trim() || undefined });
-      }
-      const next = [...byURL.values()];
-      if (previous.length !== next.length || next.some((link, i) => link.url !== previous[i]?.url || link.title !== previous[i]?.title))
-        previous = next;
-      return previous;
-    };
-  });
-  const citations = useAuiState((s) => selectCitations(s.message.content));
   if (!citations.length) return null;
   const expandable = citations.length > previewSize;
   const visible = expanded ? citations : citations.slice(0, previewSize);

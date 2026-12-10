@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { readUIMessageStream } from 'ai';
 import { createServer } from 'vite';
 import { sourceAlias } from '../source-alias.mjs';
 
@@ -17,6 +18,8 @@ after(() => server.close());
 const { createAgent } = await server.ssrLoadModule('/extension/workspace/agent.ts');
 const { thinkingLevels } = await server.ssrLoadModule('/extension/workspace/config.ts');
 const { supportsWebSearch } = await server.ssrLoadModule('/extension/workspace/provider-capabilities.ts');
+const { transcript, toThreadMessage } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
+const { historyPrefix, parseHistory } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const citation = { title: '公告', url: 'https://example.org/news', start_index: 0, end_index: 2 };
 
 function responseStream(chunks) {
@@ -109,6 +112,40 @@ for (const provider of ['openai', 'custom', 'anthropic']) {
 const custom = { connection: { provider: 'custom', model: 'gpt-6.2-sol' }, baseURL: 'https://example.org/v1',
   source: null, keyId: 'fixture', effort: 'low', serviceTier: 'priority', usePageSelection: false, webSearch: true };
 const incompatible = { error: { message: "Unknown parameter: 'web_search_options'.", param: 'web_search_options', code: 'unknown_parameter' } };
+
+test('DeepSeek final citation offsets reach the same answer through the UI stream and saved history', async (t) => {
+  const text = '🧪首句。第二句。';
+  const link = (start, end, url = citation.url) => ({ type: 'url_citation', url_citation: {
+    ...citation, url, start_index: start, end_index: end,
+  } });
+  t.mock.method(globalThis, 'fetch', async () => responseStream([
+    { choices: [{ index: 0, delta: { content: '🧪首句。' } }] },
+    { choices: [{ index: 0, delta: { content: '第二句。' } }] },
+    { choices: [{ index: 0, delta: { annotations: [link(4, 8), link(0, 4), link(0, 4),
+      link(0, 2, 'javascript:alert(0)'), link(10, 14)] }, finish_reason: 'stop' }] },
+  ]));
+  const connection = { provider: 'deepseek', model: 'deepseek-flash' };
+  const agent = await createAgent({ ...custom, connection, baseURL: 'https://api.deepseek.com' }, 'fixture-key');
+  const result = await agent.stream({ prompt: '查一查' });
+  let reply;
+  const stream = result.toUIMessageStream({ sendSources: true, generateMessageId: () => 'answer' });
+  for await (const message of readUIMessageStream({ stream, terminateOnError: true })) {
+    reply = message;
+  }
+  assert.ok(reply);
+  const id = crypto.randomUUID();
+  const saved = parseHistory(historyPrefix + id, JSON.parse(JSON.stringify({ id, revision: crypto.randomUUID(),
+    updated: 1, title: '引用', connection, messages: transcript([reply]),
+  })));
+  assert.ok(saved);
+  const displayed = toThreadMessage(saved.messages[0]);
+  const part = displayed.content.find((part) => part.type === 'text');
+  assert.equal(part?.text, text);
+  assert.deepEqual(part?.providerMetadata?.dsquickCitations?.anchors, [
+    { offset: '🧪首句。'.length, url: citation.url }, { offset: text.length, url: citation.url },
+  ]);
+  assert.deepEqual(displayed.content.filter((part) => part.type === 'source').map(({ url }) => url), [citation.url]);
+});
 
 for (const [provider, model, effort] of [
   ['deepseek', 'deepseek-flash', 'off'], ['deepseek', 'deepseek-flash', 'high'],
