@@ -5,6 +5,7 @@
  */
 import { chatStore } from '@/extension/chat-host.js';
 import { z } from 'zod';
+import { scriptDraftSchema } from '@/extension/web-agent/script-contract';
 import { isChatId, legacyChatId } from '@/extension/workspace-service.js';
 import { connectionSchema, serviceTierSchema, thinkingLevelSchema } from './config';
 import type { Connection, ServiceTier, ThinkingLevel } from './config';
@@ -30,6 +31,7 @@ export const messageQuotesSchema = z.array(messageQuoteSchema).max(maxQuotes).op
 export const messageMetadata = z.object({
   createdAt: z.number().int().positive().max(8640000000000000).optional(),
   quotes: messageQuotesSchema,
+  pageScripts: z.array(scriptDraftSchema).max(5).optional().catch(undefined),
   contextStart: z.literal(true).optional(),
   searchUnavailable: z.literal(true).optional(),
   searchRequested: z.literal(true).optional(),
@@ -79,7 +81,8 @@ const historyMessage = z.object({
   role: z.enum(['user', 'assistant']),
   parts: z.array(historyPart),
   metadata: messageMetadata.optional(),
-}).refine(({ role, parts, metadata }) => parts.length > 0 || (role === 'assistant' && hasSearchActivity(metadata)));
+}).refine(({ role, parts, metadata }) => parts.length > 0 ||
+  (role === 'assistant' && (hasSearchActivity(metadata) || Boolean(metadata?.pageScripts?.length))));
 const historyRecord = z.object({
   id: z.uuid(),
   profileId: z.string().refine(isChatId).default(legacyChatId),

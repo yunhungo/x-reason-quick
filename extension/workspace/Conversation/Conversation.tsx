@@ -11,6 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { createTransport } from '@/extension/workspace/agent';
 import type { WorkspaceMessage } from '@/extension/workspace/agent';
 import { supportsFastMode, supportsWebSearch, thinkingLevels } from '@/extension/workspace/config';
+import { supportsPageSelection } from '@/extension/workspace/provider-capabilities';
 import type { Connection, ServiceTier, ThinkingLevel } from '@/extension/workspace/config';
 import type { DiscoveredModel } from '@/extension/model-catalog.js';
 import { messageQuotesSchema, saveHistory } from '@/extension/workspace/conversation-history';
@@ -25,7 +26,7 @@ import { ToolActivity } from '@/extension/workspace/ToolActivity/ToolActivity';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 import { WorkspacePopover } from '@/extension/workspace/WorkspacePopover/WorkspacePopover';
 import type { ModelPricing } from '@/extension/workspace/pricing';
-import { createTranscript, outgoingParts, retryQuestionMessages, toThreadMessage, transcript } from '@/extension/workspace/chat-transcript';
+import { createTranscript, outgoingParts, proposedPageScripts, retryQuestionMessages, toThreadMessage, transcript } from '@/extension/workspace/chat-transcript';
 import { lastUserIndex } from '@/extension/workspace/request-context';
 import { appendQuote, maxQuotes } from '@/extension/workspace/quote-reply';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
@@ -33,6 +34,8 @@ import { clearQuoteJumpHighlight, jumpToQuotedSource } from '@/extension/workspa
 import { aggregateSessionUsage, completedReplyUsage } from '@/extension/workspace/session-usage';
 import { failPendingSearchSteps, hasSearchActivity } from '@/extension/workspace/search-activity';
 import { createStreamSpeed } from '@/extension/workspace/stream-speed';
+import type { ScriptDraft } from '@/extension/web-agent/script-contract';
+import { WebScriptsDialog } from '@/extension/workspace/WebScriptsDialog/WebScriptsDialog';
 import './Conversation.scss';
 
 type Props = {
@@ -78,6 +81,8 @@ export default function Conversation({ id, entry, connection, preferred, profile
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [agentSource, setAgentSource] = useState<PageSource | null>(null);
+  const [scriptsDialog, setScriptsDialog] = useState<{ source: PageSource; draft?: ScriptDraft } | null>(null);
   const [restoredDraft] = useState(initialDraft);
   const [quotes, setQuotes] = useState<ComposerQuote[]>(() => initialDraft?.quotes ?? []);
   const [quoteJump, setQuoteJump] = useState<{ quote: MessageQuote } | null>(null);
@@ -115,9 +120,14 @@ export default function Conversation({ id, entry, connection, preferred, profile
   const serviceTier = canAccelerate ? chosenTier : 'auto';
   const canSearch = supportsWebSearch(connection);
   const webSearch = canSearch && searchEnabled;
+  const canUseWebAgent = source !== null && supportsPageSelection(connection.provider, effort);
+  const useWebAgent = canUseWebAgent && agentSource === source;
+  const reviewScript = useCallback((draft: ScriptDraft) => {
+    if (source) setScriptsDialog({ source, draft });
+  }, [source]);
   const currentRequest = useMemo(() => ({
-    connection, source, effort, serviceTier, webSearch, usePageSelection: false, keyId: profile.id, baseURL: profile.baseURL,
-  }), [connection, source, effort, serviceTier, webSearch, profile.id, profile.baseURL]);
+    connection, source, effort, serviceTier, webSearch, useWebAgent, usePageSelection: false, keyId: profile.id, baseURL: profile.baseURL,
+  }), [connection, source, effort, serviceTier, webSearch, useWebAgent, profile.id, profile.baseURL]);
   const request = useRef(currentRequest);
   useLayoutEffect(() => { request.current = currentRequest; }, [currentRequest]);
   const [{ transport, speed }] = useState(() => {
@@ -175,12 +185,13 @@ export default function Conversation({ id, entry, connection, preferred, profile
       let last = messages.at(-1);
       const hasAnswer = last?.role === 'assistant' && last.parts.some((part) => part.type === 'text' && part.text.trim());
       const hasReasoning = last?.parts.some((part) => part.type === 'reasoning' && part.text.trim());
+      const hasProposal = last?.role === 'assistant' && proposedPageScripts(last.parts).length > 0;
       const hasTools = last?.parts.some((part) => part.type === 'tool-readPage');
       const steps = last?.metadata?.searchSteps;
       const searchSteps = failPendingSearchSteps(steps);
       let failure = isError ? requestFailure.current : '';
-      if (!hasAnswer && !hasTools && !outcome) failure = '服务没有返回正文，可以重试或更换模型。';
-      if (last?.role === 'assistant' && !hasAnswer && !hasReasoning && !hasSearchActivity(last.metadata) && (outcome || failure)) {
+      if (!hasAnswer && !hasTools && !hasProposal && !outcome) failure = '服务没有返回正文，可以重试或更换模型。';
+      if (last?.role === 'assistant' && !hasAnswer && !hasReasoning && !hasProposal && !hasSearchActivity(last.metadata) && (outcome || failure)) {
         messages = messages.slice(0, -1);
         last = messages.at(-1);
       }
@@ -206,7 +217,10 @@ export default function Conversation({ id, entry, connection, preferred, profile
   }
   const latest = chat.messages.at(-1);
   const receiving = latest?.role === 'assistant' && (hasSearchActivity(latest.metadata) || latest.parts.some((part) =>
-    (part.type === 'text' || part.type === 'reasoning') && part.text.trim()));
+    (part.type === 'text' || part.type === 'reasoning') && part.text.trim() ||
+    part.type === 'tool-proposePageScript' && part.state === 'output-available'));
+  const observingPage = running && latest?.parts.some((part) => part.type === 'tool-inspectPage' &&
+    (part.state === 'input-streaming' || part.state === 'input-available'));
   const messagesForActions = useRef(chat.messages);
   useLayoutEffect(() => { messagesForActions.current = chat.messages; }, [chat.messages]);
   // A hard close can pre-empt asynchronous storage. Checkpoint the visible response while it streams.
@@ -305,12 +319,21 @@ export default function Conversation({ id, entry, connection, preferred, profile
         locked={locked || Boolean(saveError)} onSelect={navigation.onSelect} onNew={navigation.onNew} />
       <ConversationSidebar profile={profile} {...sidebar} />
       <Thread pricing={profile.pricing} onOpenSettings={onOpenSettings} onQuote={addQuote} onJumpQuote={jumpToQuote} transcriptRef={transcriptRef}
+        pageUrl={source?.url} onReviewScript={reviewScript}
         quoteJumpActive={Boolean(quoteJump)} quoteDisabled={locked || !connected || quotes.length >= maxQuotes} toolbar={
-        <header className='conversation-bar' data-tauri-drag-region>
+        <header className='conversation-bar' data-page-tools={Boolean(source) || undefined} data-tauri-drag-region>
           <WorkspacePopover open={historyOpen} onOpenChange={setHistoryOpen} className='history-popover' label='会话'
             side='bottom' trigger={{ className: 'history-open quiet-control', children: <><WorkspaceIcon name='open' />会话</> }}>
             <ConversationSidebar {...sidebar} onSettings={openSettingsFromHistory} />
           </WorkspacePopover>
+          {source && <div className='conversation-page-actions'>
+            <button className='quiet-control' type='button' aria-pressed={useWebAgent}
+              title={canUseWebAgent ? `允许聊天读取 ${source.host} 的当前页面并发送给所选 API` : '当前思考档位不支持网页工具'}
+              disabled={!canUseWebAgent || !connected || locked}
+              onClick={() => setAgentSource(useWebAgent ? null : source)}><WorkspaceIcon name='page' />网页 Agent</button>
+            <button className='quiet-control' type='button' aria-label='管理当前网页脚本'
+              onClick={() => setScriptsDialog({ source })}>脚本</button>
+          </div>}
         </header>
       } composer={
           <ChatComposer profileId={profile.id} toolbarActions={toolbarActions} connection={connection} preferred={preferred}
@@ -322,6 +345,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
             onJumpQuote={jumpToQuote}
             onModelChange={onModelChange} onEffortChange={setEffort} sessionUsage={sessionUsage} speed={speed} />
       }>
+            {observingPage && <p className='muted' role='status'>正在读取当前网页…</p>}
             {pageTools.map((part) => <ToolActivity key={part.toolCallId} part={part} source={source} canRespond={!running && !saving}
               onApproval={(approvalId, approved) => { void chat.addToolApprovalResponse({ id: approvalId, approved }); }} />)}
             {errorText && <div className='conversation-error' role='alert'>
@@ -338,6 +362,8 @@ export default function Conversation({ id, entry, connection, preferred, profile
               <div className='conversation-error-actions'><button type='button' className='quiet-control' disabled={locked} onClick={() => void persist(chat.messages)}>重新保存</button></div>
             </div>}
       </Thread>
+      {source && scriptsDialog?.source === source && <WebScriptsDialog key={source.url} source={source}
+        draft={scriptsDialog.draft} onDismiss={() => setScriptsDialog(null)} />}
     </AssistantRuntimeProvider>
   );
 }

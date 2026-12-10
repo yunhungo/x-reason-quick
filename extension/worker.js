@@ -17,6 +17,7 @@ import { restorableUrl } from './provider-routes.js';
 import { getChat } from './api-keys.js';
 import { chatSettingsUrl, workspaceUrl } from './workspace-service.js';
 import { normalizeLayoutConfig, normalizeLayoutPreset } from './window-layout.js';
+import './workspace-assets/script-worker.js';
 
 const providerSessions = createProviderSessions(chrome, providers, restorableUrl);
 
@@ -372,7 +373,7 @@ async function saveQuickAnchor(preset) {
   });
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['capture', 'capture-cancelled'].includes(message?.type)) return;
+  if (['capture', 'capture-cancelled', 'dsquick-web-script'].includes(message?.type)) return;
   const run = async () => {
     if (
       ['auth-connect', 'auth-forget', 'auth-client-status'].includes(

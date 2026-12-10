@@ -58,7 +58,7 @@ Gemini 的 Google 登录链接和弹窗留在 WebView，其他站外链接由默
 
 ## Chrome 扩展
 
-为显示嵌入官网，扩展对本扩展发起的 `chat.deepseek.com` 子框架文档移除 CSP 与 X-Frame-Options 响应头；官网自己发起的登录跳转与刷新则限定在已打开面板的 Tab 和无关联 Tab 的侧栏上下文中。规则仅匹配官网 HTTPS 子框架，不匹配主文档或其他目标站点。规则安装串行且幂等，面板导航前等待安装完成，来源 Tab 关闭时清理对应范围。此范围内的网站 CSP 保护因此不再完整；扩展自身保持严格 CSP，不执行远程扩展代码。使用 activeTab 读取来源网页，仅在用户开启官网链接恢复时申请对应官网域名权限。整页提取不申请 debugger 权限，也不建立调试连接。
+为显示嵌入官网，扩展对本扩展发起的 `chat.deepseek.com` 子框架文档移除 CSP 与 X-Frame-Options 响应头；官网自己发起的登录跳转与刷新则限定在已打开面板的 Tab 和无关联 Tab 的侧栏上下文中。规则仅匹配官网 HTTPS 子框架，不匹配主文档或其他目标站点。规则安装串行且幂等，面板导航前等待安装完成，来源 Tab 关闭时清理对应范围。此范围内的网站 CSP 保护因此不再完整；扩展自身保持严格 CSP，不执行远程扩展代码。网页读取使用 activeTab。用户启用官网链接恢复或网页脚本自动运行时，扩展申请相应站点权限。整页提取不申请 debugger 权限，也不建立调试连接。
 
 ### 悬浮面板登录共享
 
@@ -84,6 +84,25 @@ Gemini 的访客响应设置了 `Secure; HttpOnly; SameSite=None` 的 `NID` 和 
 
 参考：OpenAI 的公开浏览器扩展文档说明网页、选区及截图能力，但没有公开内部提取算法，因此该实现仅对齐公开能力方向，不声称等同其内部实现。
 
+### 网页 Agent
+
+| 方案 | 网页观察 | 操作与复用 | 适合 DSQuick 的部分 |
+| --- | --- | --- | --- |
+| Playwright MCP | 可访问性树包含角色、名称和临时元素引用，视觉模式补充坐标 | 用快照引用定位元素，页面变化后重新观察 | 参考精简快照和文档生命周期。Playwright 也用于扩展端到端测试。 [快照](https://playwright.dev/mcp/snapshots) · [Chrome 扩展测试](https://playwright.dev/docs/chrome-extensions) |
+| Stagehand | `observe` 定位元素，`extract` 按 schema 提取信息 | 将观察结果交给 `act`，同一动作可缓存重放 | 借鉴观察和执行分立。适合已有 Playwright 或 CDP 浏览器会话的流程。 [Stagehand API](https://github.com/browserbase/stagehand/blob/main/packages/docs/v3/references/stagehand.mdx) · [动作复用](https://github.com/browserbase/stagehand/blob/main/packages/docs/v3/references/act.mdx) |
+| Browser Use | 每步从 DOM 状态构造索引化元素，再选择动作 | 在可配置的步数内运行观察与操作循环 | 借鉴按需重复观察和步数预算。DSQuick 的工具循环复用现有 AI SDK。 [Browser Use](https://github.com/browser-use/browser-use) · [循环与原语](https://github.com/browserbase/skills/blob/main/skills/browser-use-to-stagehand/references/guide.md) |
+| Stylus 与 Chrome User Scripts | 按站点或页面匹配规则 | Stylus 管理站点样式。Chrome User Scripts 为用户提供的任意 JS 提供专用执行环境，需要相应 Chrome 版本和用户开关 | 借鉴作用范围和本地复用。主题与页面广告隐藏通过扩展打包的 CSSOM 操作即可实现。 [Stylus](https://github.com/openstyles/stylus) · [Chrome User Scripts](https://developer.chrome.com/docs/extensions/reference/api/userScripts) |
+
+网页状态可以从可访问性树、DOM、截图或浏览器调试协议读取。可访问性树适合语义定位，DOM 能提供生成主题所需的选择器和样式，截图能补充 Canvas 等视觉内容。WebDriver BiDi 可作为独立自动化端的控制协议。DSQuick 选用本地 DOM 快照，提取 HTML 语义与 WAI-ARIA 标注。 [WAI-ARIA](https://www.w3.org/TR/wai-aria-1.2/) · [Playwright 视觉模式](https://playwright.dev/agent-cli/vision-mode) · [WebDriver BiDi](https://www.w3.org/TR/webdriver-bidi/)
+
+API 聊天沿用 AI SDK 的 `ToolLoopAgent`。工具定义由名称、用途和参数 schema 组成，和 MCP Tools 的接口概念对齐。启用网页 Agent 后，工具绑定来源标签页的主文档 ID 和 URL。`inspectPage` 提供有界的语义元素、可见正文摘要和颜色线索，可按 CSS 选择器或关键词检查元素。查询参数、片段、输入控件、编辑区和嵌套框架不进入快照，原始快照只进入本轮的模型上下文。生成草案前须先成功观察网页，草案代码可随聊天记录保存。 [AI SDK 工具调用](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) · [MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [Chrome Scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)
+
+`proposePageScript` 生成下面形式的 JavaScript。Acorn 解析语法树并验证调用和字面量，执行器使用扩展随包发布的 CSSOM 操作应用样式。界面提供试运行和撤销。脚本库保存在浏览器本机，本页按来源与路径匹配，整个网站按协议、主机和端口匹配。自动运行需要目标站点权限，重放时无需模型参与。当前能力覆盖主文档的样式调整与视觉隐藏。 [Acorn](https://github.com/acornjs/acorn/tree/master/acorn) · [CSSOM](https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets) · [Chrome MV3 要求](https://developer.chrome.com/docs/webstore/program-policies/mv3-requirements)
+
+```js
+page.style('body', { 'background-color': '#181818', color: '#ededed', 'color-scheme': 'dark' });
+page.hide('.sponsored-card');
+```
 
 ### 默认悬浮布局与官网提醒
 

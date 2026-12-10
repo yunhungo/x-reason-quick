@@ -20,7 +20,8 @@ const workerSource = (
   .replace(/^import .*panel-opening.js';\s*/m, '')
   .replace(/^import .*page-selection.js';\s*/m, '')
   .replace(/^import .*provider-(?:sessions|catalog|routes).js';\s*/gm, '')
-  .replace(/^import .*from '\.\/(?:api-keys|workspace-service|window-layout)\.js';\s*/gm, '');
+  .replace(/^import .*from '\.\/(?:api-keys|workspace-service|window-layout)\.js';\s*/gm, '')
+  .replace(/^import '\.\/workspace-assets\/script-worker\.js';\s*/m, '');
 const uploadSource = await readFile(
   new URL('../../extension/upload.js', import.meta.url),
   'utf8',

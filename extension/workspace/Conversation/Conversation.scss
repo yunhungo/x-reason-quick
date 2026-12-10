@@ -11,6 +11,7 @@
   flex-direction: column;
 }
 :root[data-embedded='true'] .conversation { --conversation-bar-height: 42px; }
+.conversation:has(.conversation-bar[data-page-tools]) { --conversation-bar-height: 42px; }
 @media (max-width: 700px) {
   .conversation { --conversation-bar-height: 42px; }
 }
@@ -32,6 +33,18 @@
 }
 :root[data-embedded='true'] .conversation-bar { display: flex; pointer-events: none; }
 :root[data-embedded='true'] .conversation-bar .history-open { pointer-events: auto; }
+.conversation-bar[data-page-tools] { display: flex; }
+.conversation-page-actions {
+  display: flex;
+  gap: 4px;
+  margin-inline-start: auto;
+  pointer-events: auto;
+
+  button { min-block-size: 30px; padding: 0 .55rem; background: var(--surface-subtle); font-size: 12px; }
+  button:hover:enabled { background: var(--hover); }
+  button[aria-pressed='true'] { background: var(--selected); color: var(--accent-text); border-color: var(--accent-line); }
+  .workspace-icon { inline-size: 14px; block-size: 14px; }
+}
 @media (max-width: 700px) {
   .conversation-bar { display: flex; }
 }

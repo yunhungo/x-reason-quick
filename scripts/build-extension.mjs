@@ -126,7 +126,8 @@ await build({
     target: 'chrome116',
     rolldownOptions: {
       preserveEntrySignatures: 'exports-only',
-      input: ['workspace.html', 'workspace-diagram.html'].map((name) => fileURLToPath(new URL(name, extensionRoot))),
+      input: ['workspace.html', 'workspace-diagram.html', 'web-agent/script-worker.ts']
+        .map((name) => fileURLToPath(new URL(name, extensionRoot))),
       output: {
         entryFileNames: 'workspace-assets/[name].js',
         chunkFileNames: 'workspace-assets/[name].js',

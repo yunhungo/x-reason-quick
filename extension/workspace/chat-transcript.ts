@@ -9,6 +9,15 @@ import { historyPart, messageMetadata, settleStoredSearch } from './conversation
 import type { HistoryMessage } from './conversation-history';
 import { hasSearchActivity } from './search-activity';
 import { sdkCitationAnchors } from './citation-anchors';
+import { scriptDraftSchema } from '@/extension/web-agent/script-contract';
+
+export function proposedPageScripts(parts: WorkspaceMessage['parts']) {
+  return parts.flatMap((part) => {
+    if (part.type !== 'tool-proposePageScript' || part.state !== 'output-available' || !('draft' in part.output)) return [];
+    const draft = scriptDraftSchema.safeParse(part.output.draft);
+    return draft.success ? [draft.data] : [];
+  }).slice(0, 5);
+}
 
 type SavedAttachment = CompleteAttachment & { bytes?: number; storedTextSize?: boolean };
 
@@ -52,8 +61,9 @@ function visibleMessage({ id, role, parts, metadata }: WorkspaceMessage): Histor
     }
     return [];
   });
-  const info = messageMetadata.safeParse(metadata).data;
-  return content.length || (role === 'assistant' && hasSearchActivity(info))
+  const pageScripts = role === 'assistant' ? proposedPageScripts(parts) : [];
+  const info = messageMetadata.safeParse(pageScripts.length ? { ...metadata, pageScripts } : metadata).data;
+  return content.length || (role === 'assistant' && (hasSearchActivity(info) || info?.pageScripts?.length))
     ? [{ id, role, parts: content, ...(info && { metadata: info }) }] : [];
 }
 

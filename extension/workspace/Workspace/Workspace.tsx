@@ -12,6 +12,7 @@ import { historyPrefix, parseHistory, removeHistory } from '@/extension/workspac
 import type { HistoryRecord } from '@/extension/workspace/conversation-history';
 import type { PageSource } from '@/extension/workspace/page-source';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
+import { usePageSource } from '@/extension/workspace/use-page-source';
 import './Workspace.scss';
 
 export type Draft = { text: string; files: File[]; quotes?: ComposerQuote[] };
@@ -29,8 +30,9 @@ type Props = {
   configureInTab: () => void;
 };
 
-export function Workspace({ profile: initialProfile, source, history: initialHistory, toolbarActions, configureInTab }: Props) {
+export function Workspace({ profile: initialProfile, source: initialSource, history: initialHistory, toolbarActions, configureInTab }: Props) {
   const [profile, setProfile] = useState(initialProfile);
+  const source = usePageSource(initialSource);
   const { id: profileId, provider, baseURL, hasKey, permitted } = profile;
   const preferred = useMemo(() => ({ provider, model: profile.model }), [provider, profile.model]);
   const configVersion = `${provider}:${baseURL}:${preferred.model}`;

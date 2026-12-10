@@ -11,6 +11,7 @@ import { ConversationMessage } from '@/extension/workspace/ConversationMessage/C
 import { SelectionQuoteBar } from '@/extension/workspace/SelectionQuoteBar/SelectionQuoteBar';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 import type { MessageQuote } from '@/extension/workspace/conversation-history';
+import type { ScriptDraft } from '@/extension/web-agent/script-contract';
 
 // Adapted from assistant-ui's Elements Thread (MIT), with extension-specific composer and status slots.
 // Copyright (c) 2026 AgentbaseAI Inc. MIT license terms are reproduced in the project LICENSE.
@@ -23,17 +24,19 @@ type Props = {
   onOpenSettings: () => void;
   onQuote: (quote: MessageQuote) => void;
   onJumpQuote: (quote: MessageQuote) => void;
+  pageUrl?: string;
+  onReviewScript: (draft: ScriptDraft) => void;
   transcriptRef: RefObject<HTMLDivElement | null>;
   quoteJumpActive: boolean;
   quoteDisabled: boolean;
 };
 
 export function Thread({ toolbar, composer, children, pricing, onOpenSettings, onQuote, onJumpQuote, transcriptRef,
-  quoteJumpActive, quoteDisabled }: Props) {
+  quoteJumpActive, quoteDisabled, pageUrl, onReviewScript }: Props) {
   const renderMessage = useCallback(({ message }: { message: { role: string } }) =>
     <ConversationMessage role={message.role === 'user' ? 'user' : 'assistant'} pricing={pricing}
-      onOpenSettings={onOpenSettings} onJumpQuote={onJumpQuote} />,
-  [pricing, onOpenSettings, onJumpQuote]);
+      onOpenSettings={onOpenSettings} onJumpQuote={onJumpQuote} pageUrl={pageUrl} onReviewScript={onReviewScript} />,
+  [pricing, onOpenSettings, onJumpQuote, pageUrl, onReviewScript]);
   return <ThreadPrimitive.Root className='conversation'>
     <ThreadPrimitive.Viewport className='conversation-feed' autoScroll={!quoteJumpActive}>
       {toolbar}

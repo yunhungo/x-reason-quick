@@ -3,6 +3,23 @@
  * @description 沿同一阅读列排布用户气泡、助手正文和消息操作
  * @author yunhungo
  */
+.page-script-proposal {
+  display: grid;
+  justify-items: start;
+  gap: .2rem;
+  padding: .55rem .7rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  min-inline-size: 0;
+
+  details { width: 100%; min-inline-size: 0; }
+  summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+  summary .muted { margin-inline-start: .5rem; font-weight: 400; }
+  pre { max-inline-size: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }
+  button { color: var(--accent-text); min-block-size: 28px; padding-inline: .35rem; }
+  > .muted { max-inline-size: 100%; overflow-wrap: anywhere; }
+}
 .conversation-message {
   min-inline-size: 0;
   overflow-wrap: anywhere;

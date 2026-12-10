@@ -19,6 +19,8 @@ import { citationAnchorsSchema } from '@/extension/workspace/citation-anchors';
 import { createCitationSelector } from './message-citation-sources';
 import { MessageCitations } from './MessageCitations';
 import { MessageQuoteCard } from './MessageQuoteCard';
+import type { ScriptDraft } from '@/extension/web-agent/script-contract';
+import { PageScriptProposal } from './PageScriptProposal';
 import './ConversationMessage.scss';
 
 const outcomes: Record<string, string> = { stopped: '已停止', interrupted: '回答中断', length: '已达输出上限', filtered: '回答被服务商过滤' };
@@ -29,12 +31,15 @@ type Props = {
   pricing: Record<string, ModelPricing>;
   onOpenSettings: () => void;
   onJumpQuote?: (quote: MessageQuote) => void;
+  pageUrl?: string;
+  onReviewScript?: (draft: ScriptDraft) => void;
 };
 
-export const ConversationMessage = memo(function ConversationMessage({ role, pricing, onOpenSettings, onJumpQuote }: Props) {
+export const ConversationMessage = memo(function ConversationMessage({ role, pricing, onOpenSettings, onJumpQuote, pageUrl, onReviewScript }: Props) {
   const messageId = useAuiState((s) => s.message.id);
   // The transcript adapter supplies validated custom metadata.
   const quotes = useAuiState((s) => role === 'user' ? s.message.metadata.custom.quotes as MessageMetadata['quotes'] : undefined);
+  const pageScripts = useAuiState((s) => role === 'assistant' ? s.message.metadata.custom.pageScripts as MessageMetadata['pageScripts'] : undefined);
   const createdAt = useAuiState((s) => s.message.metadata.custom.createdAt);
   const searchUnavailable = useAuiState((s) => s.message.metadata.custom.searchUnavailable === true);
   const contextStart = useAuiState((s) => s.message.metadata.custom.contextStart === true);
@@ -73,6 +78,7 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
           citationAnchors={anchors === undefined ? undefined : citationAnchorsSchema.safeParse(anchors).data} />;
       }}
     </MessagePrimitive.Parts></div>
+    {pageScripts?.map((draft) => <PageScriptProposal key={draft.id} draft={draft} pageUrl={pageUrl} onReview={onReviewScript} />)}
     {!user && hasAnswer && <MessageCitations citations={citations} />}
     <footer className='message-meta'>
       {typeof createdAt === 'number' && <ChatTime value={createdAt} />}

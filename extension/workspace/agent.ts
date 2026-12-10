@@ -19,6 +19,8 @@ import { responsesSearchStart } from './search-compatibility';
 import { createDeepSeekFileCache } from './deepseek-files';
 import { messageQuotesSchema } from './conversation-history';
 import { formatQuotedPrompt } from './quote-reply';
+import { pageURL, matchesPage } from '@/extension/web-agent/script-contract';
+import { proposedPageScripts } from './chat-transcript';
 
 export { createAgent };
 export type { WorkspaceMessage };
@@ -26,6 +28,8 @@ export type { WorkspaceMessage };
 export function transportMessages(messages: WorkspaceMessage[], options: RequestOptions, webSearch: boolean) {
   const { provider } = options.connection;
   const pageToolEnabled = options.usePageSelection && options.source !== null && supportsPageSelection(provider, options.effort);
+  const agentPage = options.useWebAgent && options.source && supportsPageSelection(provider, options.effort)
+    ? pageURL(options.source.url) : undefined;
   const hostedSearch = webSearch && webSearchMode(options.connection) === 'tool';
   const context = contextMessages(messages);
   const start = lastUserIndex(context);
@@ -45,11 +49,15 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
     if (message.role !== 'assistant') return [message];
     const parts = message.parts.filter((part) => {
       if (part.type === 'tool-readPage') return pageToolEnabled;
+      if (part.type === 'tool-inspectPage' || part.type === 'tool-proposePageScript') return false;
       if (part.type === 'tool-web_search') return hostedSearch && start >= 0 && index > start;
       return true;
     });
+    const drafts = agentPage ? (message.metadata?.pageScripts ?? proposedPageScripts(message.parts)).filter((draft) =>
+      matchesPage(draft, agentPage)) : [];
+    if (drafts.length) parts.push({ type: 'text', text: `先前为此页面提议的脚本：\n${JSON.stringify(drafts.map(({ name, code }) => ({ name, code })))}` });
     if (!parts.length) return [];
-    const { searchSteps: _localSteps, ...metadata } = message.metadata ?? {};
+    const { searchSteps: _localSteps, pageScripts: _localScripts, ...metadata } = message.metadata ?? {};
     return [{ ...message, metadata, parts }];
   });
 }
