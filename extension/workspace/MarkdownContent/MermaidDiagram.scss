@@ -1,0 +1,55 @@
+/*
+ * @created 2026-12-10
+ * @description 定义 Mermaid 图表容器、滚动区域和源码折叠样式
+ * @author yunhungo
+ */
+.mermaid-measure, .mermaid-renderer {
+  position: fixed;
+  inset: 0 auto auto 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.mermaid-renderer {
+  inline-size: 1px;
+  block-size: 1px;
+  border: 0;
+}
+
+.mermaid-diagram {
+  margin: 0 0 .88em;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-subtle);
+
+  .mermaid-scroll {
+    overflow-x: auto;
+    padding: clamp(12px, 3vw, 24px);
+
+    img {
+      display: block;
+      max-inline-size: 100%;
+      block-size: auto;
+      margin-inline: auto;
+    }
+  }
+
+  .mermaid-pending {
+    padding: 1.5em;
+    color: var(--muted);
+    text-align: center;
+  }
+
+  .mermaid-source {
+    border-block-start: 1px solid var(--line);
+
+    summary {
+      padding: .45em .85em;
+      color: var(--ink-secondary);
+      cursor: pointer;
+      font-size: .83em;
+    }
+
+    .markdown-code { margin: 0 .65em .65em; }
+  }
+}

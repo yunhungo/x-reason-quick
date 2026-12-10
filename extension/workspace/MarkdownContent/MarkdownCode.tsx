@@ -7,6 +7,7 @@ import { useContext } from 'react';
 import type { ComponentProps } from 'react';
 import type { ExtraProps } from 'react-markdown';
 import { CodeBlock } from './CodeBlock';
+import { MermaidDiagram } from './MermaidDiagram';
 import { hasClosingFence } from './markdown-blocks';
 import { markdownCodeContext } from './markdown-code-context';
 
@@ -21,5 +22,6 @@ export function MarkdownCode({ node }: ComponentProps<'pre'> & ExtraProps) {
   const start = node?.position?.start.offset;
   const end = node?.position?.end.offset;
   const closed = start !== undefined && end !== undefined && hasClosingFence(source.slice(start, end));
+  if (language === 'mermaid' && closed) return <MermaidDiagram code={code} />;
   return <CodeBlock code={code} language={language} settled={settled || closed} />;
 }

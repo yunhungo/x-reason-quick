@@ -99,7 +99,9 @@
       "matches": ["http://*/*", "https://*/*"]
     }
   ],
+  "sandbox": { "pages": ["workspace-diagram.html"] },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'self'; frame-src 'self' https://chat.deepseek.com https://www.doubao.com; style-src 'self'"
+    "extension_pages": "script-src 'self'; object-src 'self'; frame-src 'self' https://chat.deepseek.com https://www.doubao.com; style-src 'self'",
+    "sandbox": "sandbox allow-scripts; default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data: blob:"
   }
 }

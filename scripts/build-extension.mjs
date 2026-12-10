@@ -119,13 +119,14 @@ await build({
   resolve: { alias: sourceAlias },
   publicDir: false,
   base: './',
+  define: { 'import.meta.env.DSQUICK_EXTENSION': 'true' },
   build: {
     outDir: fileURLToPath(output),
     emptyOutDir: false,
     target: 'chrome116',
     rolldownOptions: {
       preserveEntrySignatures: 'exports-only',
-      input: fileURLToPath(new URL('workspace.html', extensionRoot)),
+      input: ['workspace.html', 'workspace-diagram.html'].map((name) => fileURLToPath(new URL(name, extensionRoot))),
       output: {
         entryFileNames: 'workspace-assets/[name].js',
         chunkFileNames: 'workspace-assets/[name].js',

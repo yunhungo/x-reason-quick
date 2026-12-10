@@ -240,6 +240,14 @@ test('backslash-delimited math renders inline and on its own line without splitt
   assert.match(singleLine, /class="katex-display"/);
 });
 
+test('Mermaid waits for its closing fence and ordinary code keeps its code view', () => {
+  const text = '```mermaid\nflowchart LR\n  A --> B\n';
+  const render = (value) => renderToStaticMarkup(createElement(MarkdownContent, { text: value, streaming: true }));
+  assert.doesNotMatch(render(text), /class="mermaid-diagram"/);
+  assert.match(render(text + '```'), /class="mermaid-diagram"/);
+  assert.doesNotMatch(render(text.replace('mermaid', 'text') + '```'), /class="mermaid-diagram"/);
+});
+
 test('an open fence renders plain text and switches to highlights as soon as it closes', async () => {
   assert.equal(await loadCodeGrammar('python'), true);
   const source = '~~~python\nprint("hello")\n';
