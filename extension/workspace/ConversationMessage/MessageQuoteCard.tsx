@@ -18,7 +18,7 @@ export function MessageQuoteCard({ quote, onJump }: Props) {
   const excerpt = useRef<HTMLSpanElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
-  const long = text.length > 140 || text.split('\n', 4).length > 3;
+  const long = text.length > 140 || text.split('\n', 3).length > 2;
 
   useLayoutEffect(() => {
     const element = excerpt.current;
@@ -35,7 +35,7 @@ export function MessageQuoteCard({ quote, onJump }: Props) {
     <span className='message-quote-text' id={id} ref={excerpt}>{text}</span>
   </>;
   return <blockquote className='message-quote' data-expanded={expanded} data-jumpable={canJump || undefined}>
-    {canJump ? <button type='button' className='message-quote-jump' title='跳转到原文' onClick={(event) => {
+    {canJump ? <button type='button' className='message-quote-jump' aria-description='跳转到原文' onClick={(event) => {
       const selection = event.currentTarget.ownerDocument.getSelection();
       if (event.detail && selection && !selection.isCollapsed && excerpt.current?.contains(selection.anchorNode)) return;
       onJump?.(quote);

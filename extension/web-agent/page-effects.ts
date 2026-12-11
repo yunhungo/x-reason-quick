@@ -3,13 +3,14 @@
  * @description 在隔离世界中应用、查询及撤销当前文档的样式脚本
  * @author yunhungo
  */
-import type { PageRule, RunningScript, SavedScript } from './script-contract';
+import type { PageRule, RunningScript, ScriptEdit, ScriptScope } from './script-contract';
 
-type CompiledScript = Pick<SavedScript, 'id' | 'origin' | 'path' | 'name' | 'code'> & { rules: PageRule[] };
+type CompiledScript = ScriptEdit & { rules: PageRule[]; replaces?: string };
 export type PageEffect =
   | { kind: 'status' }
   | { kind: 'validate' | 'run'; script: CompiledScript }
   | { kind: 'pause' | 'remove'; id: string }
+  | { kind: 'save'; script: CompiledScript; previewId: string }
   | { kind: 'sync'; scripts: CompiledScript[] };
 
 // Chrome serializes this function for the isolated world.
@@ -18,10 +19,20 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
   type ActiveScript = Omit<CompiledScript, 'rules'> & { sheet: CSSStyleSheet; auto: boolean };
   type DocumentEffects = { active: Map<string, ActiveScript>; paused: Set<string> };
   const world = globalThis as typeof globalThis & { dsquickWebScriptEffects?: DocumentEffects };
-  const matches = ({ origin, path }: Pick<SavedScript, 'origin' | 'path'>) =>
+  const matches = ({ origin, path }: ScriptScope) =>
     location.origin === origin && (path === null || path === location.pathname);
-  function removeSheet(sheet: CSSStyleSheet) {
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((current) => current !== sheet);
+  function managedSheets(current: DocumentEffects | undefined) {
+    return new Set(Array.from(current?.active.values() ?? [], ({ sheet }) => sheet));
+  }
+  function render(current: DocumentEffects, previous: Set<CSSStyleSheet>) {
+    const scripts = [...current.active.values()];
+    const replaced = new Set(scripts.flatMap(({ replaces }) => replaces ? [replaces] : []));
+    const next = [
+      ...document.adoptedStyleSheets.filter((sheet) => !previous.has(sheet)),
+      ...scripts.filter(({ id }) => !replaced.has(id)).map(({ sheet }) => sheet),
+    ];
+    if (next.length !== document.adoptedStyleSheets.length ||
+        next.some((sheet, index) => sheet !== document.adoptedStyleSheets[index])) document.adoptedStyleSheets = next;
   }
   function compile(script: CompiledScript) {
     if (!matches(script)) throw new Error('脚本的适用范围不包含当前页面。');
@@ -48,28 +59,29 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
       if (path === location.pathname) return;
       path = location.pathname;
       current.paused.clear();
+      const previous = managedSheets(current);
       for (const [id, script] of current.active) {
-        if (matches(script)) continue;
-        removeSheet(script.sheet);
-        current.active.delete(id);
+        if (!matches(script)) current.active.delete(id);
       }
+      render(current, previous);
     });
     world.dsquickWebScriptEffects = current;
     return current;
   }
   function apply(active: Map<string, ActiveScript>, script: CompiledScript, auto: boolean) {
     const previous = active.get(script.id);
-    if (previous?.code === script.code && previous.path === script.path && previous.name === script.name &&
-        document.adoptedStyleSheets.includes(previous.sheet)) {
-      previous.auto = auto;
-      return;
+    const sheet = previous?.code === script.code ? previous.sheet : compile(script);
+    if (!auto) {
+      for (const [id, applied] of active) {
+        if (id !== script.id && applied.replaces === (script.replaces ?? script.id)) active.delete(id);
+      }
     }
-    const sheet = compile(script);
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets.filter((current) => current !== previous?.sheet), sheet];
-    active.set(script.id, { id: script.id, origin: script.origin, path: script.path, name: script.name, code: script.code, sheet, auto });
+    const { rules: _rules, ...details } = script;
+    active.set(script.id, { ...details, sheet, auto });
   }
 
   try {
+    const previousSheets = managedSheets(state);
     if (effect.kind === 'validate') compile(effect.script);
     if (effect.kind === 'run') {
       state = installState();
@@ -77,20 +89,23 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
       state.paused.delete(effect.script.id);
     }
     if ((effect.kind === 'pause' || effect.kind === 'remove') && state) {
-      const active = state.active.get(effect.id);
-      if (active) {
-        removeSheet(active.sheet);
-        state.active.delete(effect.id);
-      }
+      state.active.delete(effect.id);
       if (effect.kind === 'pause') state.paused.add(effect.id);
       else state.paused.delete(effect.id);
+    }
+    if (effect.kind === 'save' && state) {
+      const { script, previewId } = effect;
+      const preview = state.active.get(previewId);
+      const saved = state.active.get(script.id);
+      if (matches(script) && (preview || saved)) apply(state.active, script, saved?.auto === true && !preview);
+      else state.active.delete(script.id);
+      if (previewId !== script.id) state.active.delete(previewId);
     }
     if (effect.kind === 'sync' && (state || effect.scripts.length)) {
       state = installState();
       const eligible = new Set(effect.scripts.map(({ id }) => id));
       for (const [id, entry] of state.active) {
         if (matches(entry) && (!entry.auto || eligible.has(id))) continue;
-        removeSheet(entry.sheet);
         state.active.delete(id);
       }
       for (const script of effect.scripts) {
@@ -98,11 +113,11 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
         if (state.paused.has(script.id) || previous && !previous.auto) continue;
         try { apply(state.active, script, true); } catch {
           // A single invalid rule must not prevent other automatic scripts from running.
-          if (previous) removeSheet(previous.sheet);
           state.active.delete(script.id);
         }
       }
     }
+    if (state && effect.kind !== 'status' && effect.kind !== 'validate') render(state, previousSheets);
     const sheets = new Set(document.adoptedStyleSheets);
     return { running: [...state?.active.values() ?? []].flatMap(({ id, name, sheet }) => sheets.has(sheet) ? [{ id, name }] : []) };
   } catch (error) {

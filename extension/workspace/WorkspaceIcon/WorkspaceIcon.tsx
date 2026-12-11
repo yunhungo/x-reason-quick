@@ -3,7 +3,9 @@
  * @description 复用扩展图标库绘制工作台的操作图标
  * @author yunhungo
  */
-type IconName = 'copy' | 'open' | 'settings' | 'globe' | 'plus' | 'arrow-up' | 'stop' | 'quote' | 'close' | 'chevron-down' | 'check' | 'thinking' | 'usage' | 'page' | 'search' | 'link';
+type IconName = 'copy' | 'open' | 'settings' | 'globe' | 'plus' | 'arrow-up' | 'stop' | 'quote' | 'close'
+  | 'chevron-down' | 'check' | 'thinking' | 'usage' | 'page' | 'search' | 'link' | 'agent' | 'script'
+  | 'save' | 'code' | 'play' | 'undo' | 'edit' | 'external';
 
 export function WorkspaceIcon({ name }: { name: IconName }) {
   return (

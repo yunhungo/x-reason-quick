@@ -95,9 +95,11 @@ Gemini 的访客响应设置了 `Secure; HttpOnly; SameSite=None` 的 `NID` 和 
 
 网页状态可以从可访问性树、DOM、截图或浏览器调试协议读取。可访问性树适合语义定位，DOM 能提供生成主题所需的选择器和样式，截图能补充 Canvas 等视觉内容。WebDriver BiDi 可作为独立自动化端的控制协议。DSQuick 选用本地 DOM 快照，提取 HTML 语义与 WAI-ARIA 标注。 [WAI-ARIA](https://www.w3.org/TR/wai-aria-1.2/) · [Playwright 视觉模式](https://playwright.dev/agent-cli/vision-mode) · [WebDriver BiDi](https://www.w3.org/TR/webdriver-bidi/)
 
-API 聊天沿用 AI SDK 的 `ToolLoopAgent`。工具定义由名称、用途和参数 schema 组成，和 MCP Tools 的接口概念对齐。启用网页 Agent 后，工具绑定来源标签页的主文档 ID 和 URL。`inspectPage` 提供有界的语义元素、可见正文摘要和颜色线索，可按 CSS 选择器或关键词检查元素。查询参数、片段、输入控件、编辑区和嵌套框架不进入快照，原始快照只进入本轮的模型上下文。生成草案前须先成功观察网页，草案代码可随聊天记录保存。 [AI SDK 工具调用](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) · [MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [Chrome Scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)
+API 聊天沿用 AI SDK 的 `ToolLoopAgent`。启用网页 Agent 后，`inspectPage` 绑定来源标签页的主文档 ID 和 URL，按需返回语义元素、可见文字和颜色，可用 CSS 选择器或关键词缩小范围。查询参数、片段、输入控件、编辑区和嵌套框架不进入快照，原始快照只进入本轮模型上下文。脚本生成与网页观察是独立工具。模型可以根据用户给出的信息直接生成，也可以在同一轮多次查看网页。 [AI SDK 工具调用](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) · [MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [Chrome Scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 
-`proposePageScript` 生成下面形式的 JavaScript。Acorn 解析语法树并验证调用和字面量，执行器使用扩展随包发布的 CSSOM 操作应用样式。界面提供试运行和撤销。脚本库保存在浏览器本机，本页按来源与路径匹配，整个网站按协议、主机和端口匹配。自动运行需要目标站点权限，重放时无需模型参与。当前能力覆盖主文档的样式调整与视觉隐藏。 [Acorn](https://github.com/acornjs/acorn/tree/master/acorn) · [CSSOM](https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets) · [Chrome MV3 要求](https://developer.chrome.com/docs/webstore/program-policies/mv3-requirements)
+`listPageScripts` 和 `readPageScript` 读取本页匹配的脚本。`proposePageScript` 生成草案，`revisePageScript` 基于现有版本创建修订草案。模型调用 `runPageScript` 或 `savePageScript` 时，聊天卡片等待用户处理，然后把实际执行、保存或跳过的结果交回工具循环。试运行修订时会临时替换原脚本的效果，撤销后恢复。保存修订时核对原版版本，避免覆盖在其他面板更新的脚本。
+
+Acorn 解析并验证下列 JavaScript 调用，执行器通过扩展打包的 CSSOM 操作应用样式。脚本库保存在浏览器本机，本页按来源与路径匹配，整个网站按协议、主机和端口匹配。自动运行需要对应站点权限，重放由扩展在本机完成。 [Acorn](https://github.com/acornjs/acorn/tree/master/acorn) · [CSSOM](https://drafts.csswg.org/cssom/#dom-documentorshadowroot-adoptedstylesheets) · [Chrome MV3 要求](https://developer.chrome.com/docs/webstore/program-policies/mv3-requirements)
 
 ```js
 page.style('body', { 'background-color': '#181818', color: '#ededed', 'color-scheme': 'dark' });

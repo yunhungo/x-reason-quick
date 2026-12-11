@@ -19,6 +19,7 @@ import { StreamSpeedPopover } from '@/extension/workspace/StreamSpeedPopover/Str
 import type { StreamSpeed } from '@/extension/workspace/stream-speed';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
 import type { MessageQuote } from '@/extension/workspace/conversation-history';
+import type { ScriptReference } from '@/extension/web-agent/script-contract';
 import { ComposerQuotes } from './ComposerQuotes';
 import './ChatComposer.scss';
 
@@ -32,6 +33,10 @@ type Props = {
   canSearch: boolean;
   webSearch: boolean;
   onSearchChange: (enabled: boolean) => void;
+  agentHost?: string;
+  agentEnabled: boolean;
+  agentSupported: boolean;
+  onAgentToggle: () => void;
   canAccelerate: boolean;
   serviceTier: ServiceTier;
   connected: boolean;
@@ -43,6 +48,8 @@ type Props = {
   quotes: ComposerQuote[];
   onRemoveQuote: (id: string) => void;
   onJumpQuote?: (quote: MessageQuote) => void;
+  scriptReference?: ScriptReference;
+  onRemoveScriptReference: () => void;
   inputRef: Ref<HTMLTextAreaElement>;
   toolbarActions: Element | null;
   onDraftChange: (draft: Draft) => void;
@@ -54,7 +61,8 @@ type Props = {
 
 export const ChatComposer = memo(function ChatComposer({ profileId, connection, preferred, catalog, levels, effort, connected, locked, running, initialDraft, onDraftChange, toolbarActions,
   canSearch, webSearch, onSearchChange, onSettings, onModelChange, onEffortChange, canAccelerate, serviceTier, onServiceTierChange,
-  sessionUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef }: Props) {
+  sessionUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef,
+  agentHost, agentEnabled, agentSupported, onAgentToggle, scriptReference, onRemoveScriptReference }: Props) {
   const aui = useAui();
   const text = useAuiState((state) => state.composer.text);
   const attachments = useAuiState((state) => state.composer.attachments);
@@ -76,8 +84,8 @@ export const ChatComposer = memo(function ChatComposer({ profileId, connection, 
     if (saved.text) composer.setText(saved.text);
     for (const file of saved.files) void composer.addAttachment(file).catch(() => {});
   }, [aui]);
-  useEffect(() => onDraftChange({ text, files: attachments.flatMap((item) => item.file ? [item.file] : []), quotes }),
-    [text, attachments, quotes, onDraftChange]);
+  useEffect(() => onDraftChange({ text, files: attachments.flatMap((item) => item.file ? [item.file] : []), quotes, scriptReference }),
+    [text, attachments, quotes, scriptReference, onDraftChange]);
   useLayoutEffect(() => {
     if (!toolbarActions) return;
     async function attach(file: { type: string; data?: string; text?: string; name: string }) {
@@ -97,6 +105,11 @@ export const ChatComposer = memo(function ChatComposer({ profileId, connection, 
         <ComposerPrimitive.Attachments>{() => <ChatAttachment removable />}</ComposerPrimitive.Attachments>
       </div>
       {quotes.length > 0 && <ComposerQuotes quotes={quotes} onRemove={onRemoveQuote} onJump={onJumpQuote} />}
+      {scriptReference && <div className='composer-script-reference'>
+        <WorkspaceIcon name='script' /><span title={scriptReference.name}>{scriptReference.name}</span>
+        <button className='quiet-control icon-control' type='button' disabled={locked} aria-label='移除脚本引用'
+          onClick={onRemoveScriptReference}><WorkspaceIcon name='close' /></button>
+      </div>}
       <ComposerPrimitive.Input asChild aria-label='消息' placeholder={quotes.length ? '针对引用内容提问…' : '输入消息…'}
         unstable_insertNewlineOnTouchEnter addAttachmentOnPaste={false}>
         <textarea ref={inputRef} rows={1} />
@@ -105,6 +118,10 @@ export const ChatComposer = memo(function ChatComposer({ profileId, connection, 
         <ComposerPrimitive.AddAttachment multiple className='icon-control quiet-control' aria-label='添加文件' title='添加文件' disabled={locked}>
           <WorkspaceIcon name='plus' />
         </ComposerPrimitive.AddAttachment>
+        {agentHost && <button type='button' className='icon-control quiet-control agent-toggle' aria-label='网页 Agent'
+          aria-pressed={agentEnabled} disabled={locked || !connected || !agentSupported}
+          title={agentSupported ? `网页 Agent · 读取 ${agentHost} 当前页面` : '当前思考档位不支持网页工具'}
+          onClick={onAgentToggle}><WorkspaceIcon name='agent' /></button>}
         {canSearch && <button type='button' className='icon-control quiet-control search-toggle'
           aria-label='联网搜索' aria-pressed={webSearch}
           title={webSearch ? '自动联网搜索 · 点击关闭' : '开启自动联网搜索'}

@@ -21,6 +21,7 @@ import { messageQuotesSchema } from './conversation-history';
 import { formatQuotedPrompt } from './quote-reply';
 import { pageURL, matchesPage } from '@/extension/web-agent/script-contract';
 import { proposedPageScripts } from './chat-transcript';
+import { pageToolNames } from '@/extension/web-agent/chat-tools';
 
 export { createAgent };
 export type { WorkspaceMessage };
@@ -34,11 +35,13 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
   const context = contextMessages(messages);
   const start = lastUserIndex(context);
   return context.flatMap((message, index): WorkspaceMessage[] => {
-    if (message.role === 'user' && message.metadata && 'quotes' in message.metadata) {
-      const { quotes, ...metadata } = message.metadata;
+    if (message.role === 'user' && message.metadata) {
+      const { quotes, scriptReference, ...metadata } = message.metadata;
       const validated = messageQuotesSchema.parse(quotes);
-      if (!validated?.length) return [{ ...message, metadata }];
-      const prompt = formatQuotedPrompt(validated);
+      const reference = agentPage && index === start && scriptReference && matchesPage(scriptReference, agentPage)
+        ? `用户指定的网页脚本 ${JSON.stringify({ name: scriptReference.name, scriptId: scriptReference.id })}` : '';
+      const prompt = [formatQuotedPrompt(validated ?? []), reference].filter(Boolean).join('\n\n');
+      if (!prompt) return [{ ...message, metadata }];
       const questionIndex = message.parts.findIndex((part) => part.type === 'text' && !part.providerMetadata?.dsquick);
       const parts: WorkspaceMessage['parts'] = questionIndex < 0
         ? [{ type: 'text', text: prompt }, ...message.parts]
@@ -47,15 +50,20 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
       return [{ ...message, metadata, parts }];
     }
     if (message.role !== 'assistant') return [message];
+    const canKeepPageTools = Boolean(agentPage && index > start);
+    let retainedPageTools = false;
     const parts = message.parts.filter((part) => {
       if (part.type === 'tool-readPage') return pageToolEnabled;
-      if (part.type === 'tool-inspectPage' || part.type === 'tool-proposePageScript') return false;
+      if (pageToolNames.some((name) => part.type === `tool-${name}`)) {
+        retainedPageTools ||= canKeepPageTools;
+        return canKeepPageTools;
+      }
       if (part.type === 'tool-web_search') return hostedSearch && start >= 0 && index > start;
       return true;
     });
-    const drafts = agentPage ? (message.metadata?.pageScripts ?? proposedPageScripts(message.parts)).filter((draft) =>
+    const drafts = agentPage && !retainedPageTools ? (message.metadata?.pageScripts ?? proposedPageScripts(message.parts)).filter((draft) =>
       matchesPage(draft, agentPage)) : [];
-    if (drafts.length) parts.push({ type: 'text', text: `先前为此页面提议的脚本：\n${JSON.stringify(drafts.map(({ name, code }) => ({ name, code })))}` });
+    if (drafts.length) parts.push({ type: 'text', text: `先前为此页面提议的脚本：\n${JSON.stringify(drafts.map(({ id, name, code }) => ({ id, name, code })))}` });
     if (!parts.length) return [];
     const { searchSteps: _localSteps, pageScripts: _localScripts, ...metadata } = message.metadata ?? {};
     return [{ ...message, metadata, parts }];
@@ -71,7 +79,7 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
     async sendMessages(messageOptions) {
       const options = currentOptions();
       const scope = JSON.stringify([options.keyId, options.baseURL, options.connection.provider, options.connection.model,
-        options.effort, options.serviceTier, options.usePageSelection]);
+        options.effort, options.serviceTier, options.usePageSelection, Boolean(options.useWebAgent)]);
       const searchMode = options.webSearch && webSearchMode(options.connection);
       let unavailable = Boolean(searchMode && rejected?.scope === scope && rejected.until > Date.now());
       const connection = await loadApiConnection(options.connection.provider, options.keyId, options.baseURL);

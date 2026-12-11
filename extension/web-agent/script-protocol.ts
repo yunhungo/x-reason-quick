@@ -4,16 +4,15 @@
  * @author yunhungo
  */
 import { z } from 'zod';
-import { pageURL, savedScriptSchema } from './script-contract';
+import { pageURL, savedScriptSchema, scriptDraftSchema } from './script-contract';
 
 export const scriptMessageType = 'dsquick-web-script';
-const scriptEditSchema = savedScriptSchema.omit({ autoRun: true });
 const id = z.uuid();
 const scriptCommand = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list') }),
-  z.object({ kind: z.literal('save'), script: scriptEditSchema }),
-  z.object({ kind: z.literal('preview'), script: scriptEditSchema }),
-  z.object({ kind: z.literal('run'), id }),
+  z.object({ kind: z.literal('save'), script: scriptDraftSchema }),
+  z.object({ kind: z.literal('preview'), script: scriptDraftSchema }),
+  z.object({ kind: z.literal('run'), id, revision: z.number().int().nonnegative().optional() }),
   z.object({ kind: z.literal('pause'), id }),
   z.object({ kind: z.literal('delete'), id }),
   z.object({ kind: z.literal('auto'), id, enabled: z.boolean() }),
@@ -35,7 +34,6 @@ export const scriptReplySchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), state: scriptStateSchema }),
   z.object({ ok: z.literal(false), error: z.string() }),
 ]);
-export type ScriptEdit = z.infer<typeof scriptEditSchema>;
 export type ScriptCommand = z.infer<typeof scriptCommand>;
 export type ScriptState = z.infer<typeof scriptStateSchema>;
 export type ScriptReply = z.infer<typeof scriptReplySchema>;

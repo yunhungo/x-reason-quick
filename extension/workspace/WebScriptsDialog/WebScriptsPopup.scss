@@ -1,0 +1,70 @@
+/*
+ * @created 2026-12-10
+ * @description 适配工作台和扩展标题栏的脚本浮层
+ * @author yunhungo
+ */
+.web-scripts-mount { display: contents; }
+.web-scripts-trigger .workspace-icon { display: block; inline-size: 17px; block-size: 17px; }
+.web-scripts-popup {
+  --popover-width: min(21rem, calc(100vw - 16px));
+  --popover-offset: 6px;
+  max-block-size: calc(100dvh - 58px);
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-strong, var(--border));
+  border-radius: 11px;
+  background: var(--popover, var(--service-dialog));
+  color: var(--ink, var(--text));
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  line-height: 1.45;
+
+  span, p, label { color: var(--muted, var(--service-muted, var(--text))); }
+  p { margin: 0; padding: .65rem .75rem; }
+  [role='alert'] { color: var(--error, var(--text)); overflow-wrap: anywhere; }
+}
+@supports not (top: anchor(bottom)) {
+  .workspace-popover.web-scripts-popup[data-side='bottom'] { inset: 43px 8px auto auto; }
+}
+.web-scripts-popup-heading,
+.web-scripts-popup-row,
+.web-scripts-popup-settings {
+  display: flex;
+  align-items: center;
+  gap: .2rem;
+}
+.web-scripts-popup-heading,
+.web-scripts-popup-list li { padding: .55rem .65rem; }
+.web-scripts-popup-heading { justify-content: space-between; }
+.web-scripts-popup-heading > div,
+.web-scripts-item-name { display: grid; min-inline-size: 0; flex: 1; }
+.web-scripts-popup-heading span,
+.web-scripts-item-name :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.web-scripts-item-name span,
+.web-scripts-popup-heading span { font-size: 12px; }
+.web-scripts-popup-list { list-style: none; padding: 0; margin: 0; }
+.web-scripts-popup-list li { border-block-start: 1px solid var(--line, var(--border)); }
+.web-scripts-popup-list:empty { display: none; }
+.web-scripts-popup-settings { justify-content: space-between; margin-block-start: .2rem; }
+.web-scripts-popup-settings label { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; }
+.web-scripts-popup .web-scripts-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  min-inline-size: 26px;
+  block-size: 26px;
+  min-block-size: 26px;
+  padding: 0 .3rem;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  white-space: nowrap;
+
+  &:hover:enabled { background: var(--hover); }
+  &:disabled { opacity: .5; cursor: default; }
+  .workspace-icon { inline-size: 15px; block-size: 15px; }
+}

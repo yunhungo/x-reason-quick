@@ -5,7 +5,7 @@
  */
 import { chatStore } from '@/extension/chat-host.js';
 import { z } from 'zod';
-import { scriptDraftSchema } from '@/extension/web-agent/script-contract';
+import { scriptDraftSchema, scriptReferenceSchema } from '@/extension/web-agent/script-contract';
 import { isChatId, legacyChatId } from '@/extension/workspace-service.js';
 import { connectionSchema, serviceTierSchema, thinkingLevelSchema } from './config';
 import type { Connection, ServiceTier, ThinkingLevel } from './config';
@@ -31,7 +31,8 @@ export const messageQuotesSchema = z.array(messageQuoteSchema).max(maxQuotes).op
 export const messageMetadata = z.object({
   createdAt: z.number().int().positive().max(8640000000000000).optional(),
   quotes: messageQuotesSchema,
-  pageScripts: z.array(scriptDraftSchema).max(5).optional().catch(undefined),
+  scriptReference: scriptReferenceSchema.optional().catch(undefined),
+  pageScripts: z.array(scriptDraftSchema).optional().catch(undefined),
   contextStart: z.literal(true).optional(),
   searchUnavailable: z.literal(true).optional(),
   searchRequested: z.literal(true).optional(),

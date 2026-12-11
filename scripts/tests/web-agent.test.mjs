@@ -18,8 +18,9 @@ const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/scr
 const { hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
-const { transcript } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
+const { createTranscript, transcript } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
 const { transportMessages } = await server.ssrLoadModule('/extension/workspace/agent.ts');
+const { pendingScriptActions, shouldResumeScriptActions } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
 
 const code = 'page.hide(".sponsored");\npage.style("body", { "background-color": "#151515", color: "#eee" });';
 
@@ -53,8 +54,9 @@ test('page scope ignores URL parameters and site scope retains exact scheme, hos
   assert.equal(hostPermission(url), 'http://localhost/*');
 });
 
-test('tool drafts require a successful observation pinned to the original document', async (t) => {
+test('drafts work before observation and page reads stay pinned without a per-tool call cap', async (t) => {
   const target = { tabId: 7, documentId: 'current-page', url: 'https://example.com/article?private=1' };
+  const source = { id: target.tabId, url: target.url, host: 'example.com' };
   const dom = { url: 'https://example.com/article', title: '文章', elements: [{ selector: '.sponsored' }] };
   let live = false;
   const calls = [];
@@ -67,16 +69,16 @@ test('tool drafts require a successful observation pinned to the original docume
     if (original === undefined) delete globalThis.chrome;
     else globalThis.chrome = original;
   });
-  const tools = createPageTools(target);
+  const tools = createPageTools(source, target);
   const invocation = { toolCallId: 'observe', messages: [] };
   const proposal = { code, name: '夜间阅读' };
-  assert.ok((await tools.proposePageScript.execute(proposal, invocation)).error);
+  assert.deepEqual((await tools.proposePageScript.execute(proposal, invocation)).draft.code, code);
   assert.ok((await tools.inspectPage.execute({ query: '' }, invocation)).error);
-  assert.ok((await tools.proposePageScript.execute(proposal, invocation)).error);
-  live = true;
-  assert.deepEqual(await tools.inspectPage.execute({ query: '.sponsored' }, invocation), dom);
-  assert.deepEqual(calls.at(-1).target, { tabId: 7, documentIds: ['current-page'] });
   const { draft } = await tools.proposePageScript.execute(proposal, invocation);
+  assert.equal((await createPageTools(source, null).proposePageScript.execute(proposal, invocation)).draft.origin, draft.origin);
+  live = true;
+  for (let i = 0; i < 7; i++) assert.deepEqual(await tools.inspectPage.execute({ query: '.sponsored' }, invocation), dom);
+  assert.deepEqual(calls.at(-1).target, { tabId: 7, documentIds: ['current-page'] });
   assert.equal(draft.origin, 'https://example.com');
   assert.equal(draft.path, '/article');
   assert.equal(draft.code, code);
@@ -95,9 +97,53 @@ test('tool drafts require a successful observation pinned to the original docume
     revision: crypto.randomUUID(), messages: transcript(messages) });
   assert.deepEqual(saved.messages[1].metadata.pageScripts, [draft]);
   assert.deepEqual(saved.messages[1].parts, []);
-  const options = { connection, effort: 'off', source: { id: 7, url: target.url, host: 'example.com' }, useWebAgent: true };
+  const options = { connection, effort: 'off', source, useWebAgent: true };
   const sent = JSON.stringify(transportMessages(saved.messages, options, false));
   assert.ok(sent.includes('先前为此页面提议的脚本'));
   assert.ok(!sent.includes('private=1'));
   assert.equal(transportMessages(saved.messages, { ...options, useWebAgent: false }, false).length, 1);
+  const liveMessages = transportMessages(messages, options, false);
+  assert.equal(liveMessages[1].parts[0].type, 'tool-inspectPage');
+  const nextTurn = [...messages, { id: 'next', role: 'user', parts: [{ type: 'text', text: '新任务' }] }];
+  assert.ok(!JSON.stringify(transportMessages(nextTurn, options, false)).includes('tool-inspectPage'));
+});
+
+test('script discovery and revision use the local scoped library without reading the page', async (t) => {
+  const script = { id: crypto.randomUUID(), name: '旧脚本', code, origin: 'https://example.com', path: null, autoRun: true };
+  const foreign = { ...script, id: crypto.randomUUID(), origin: 'https://other.example' };
+  const original = globalThis.chrome;
+  globalThis.chrome = { storage: { local: { get: async () => ({ 'dsquick:webScripts:v1': [script, foreign] }) } } };
+  t.after(() => { if (original === undefined) delete globalThis.chrome; else globalThis.chrome = original; });
+  const tools = createPageTools({ id: 7, url: 'https://example.com/article', host: 'example.com' }, null);
+  const call = { toolCallId: 'library', messages: [] };
+  const { scripts } = await tools.listPageScripts.execute({}, call);
+  assert.deepEqual(scripts.map(({ id }) => id), [script.id]);
+  assert.equal(scripts[0].code, undefined);
+  assert.equal((await tools.readPageScript.execute({ scriptId: script.id }, call)).script.revision, 0);
+  assert.ok((await tools.readPageScript.execute({ scriptId: foreign.id }, call)).error);
+  const { draft } = await tools.revisePageScript.execute({ scriptId: script.id, name: '优化版', code: 'page.hide(".sponsor")' }, call);
+  assert.deepEqual(draft.base, { id: script.id, revision: 0 });
+  assert.equal(draft.path, null);
+  assert.notEqual(draft.id, script.id);
+});
+
+test('run and save requests appear live, keep their outputs for the same turn and resume once', () => {
+  const id = crypto.randomUUID();
+  const incoming = {
+    id: 'assistant', role: 'assistant', parts: [
+      { type: 'step-start' },
+      { type: 'tool-runPageScript', state: 'input-available', toolCallId: 'run', input: { scriptId: id } },
+      { type: 'tool-savePageScript', state: 'input-available', toolCallId: 'save', input: { scriptId: id } },
+    ],
+  };
+  assert.deepEqual(pendingScriptActions(incoming).map(({ callId }) => callId), ['run', 'save']);
+  assert.equal(createTranscript()([incoming]).length, 1);
+  assert.equal(transcript([incoming]).length, 0);
+  const resumed = new Set();
+  assert.equal(shouldResumeScriptActions([incoming], resumed), false);
+  const approved = { ...incoming, parts: incoming.parts.map((part) => part.type === 'step-start' ? part : {
+    ...part, state: 'output-available', output: { status: part.toolCallId === 'run' ? 'applied' : 'skipped', scriptId: id },
+  }) };
+  assert.equal(shouldResumeScriptActions([approved], resumed), true);
+  assert.equal(shouldResumeScriptActions([approved], resumed), false);
 });

@@ -65,8 +65,8 @@
   --font-display: -apple-system, BlinkMacSystemFont, 'Hiragino Sans GB', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
   --font-mono: 'Maple Mono NF CN', 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --radius-control: 8px;
-  --reading-width: 720px;
-  --reading-gutter: clamp(18px, 5vw, 48px);
+  --reading-width: 820px;
+  --reading-gutter: clamp(12px, 2.5vw, 30px);
 }
 :root[data-theme='dark'] { @include dark; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { @include dark; } }

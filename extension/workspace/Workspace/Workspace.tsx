@@ -12,10 +12,11 @@ import { historyPrefix, parseHistory, removeHistory } from '@/extension/workspac
 import type { HistoryRecord } from '@/extension/workspace/conversation-history';
 import type { PageSource } from '@/extension/workspace/page-source';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
+import type { ScriptReference } from '@/extension/web-agent/script-contract';
 import { usePageSource } from '@/extension/workspace/use-page-source';
 import './Workspace.scss';
 
-export type Draft = { text: string; files: File[]; quotes?: ComposerQuote[] };
+export type Draft = { text: string; files: File[]; quotes?: ComposerQuote[]; scriptReference?: ScriptReference };
 
 const Conversation = lazy(() => import('@/extension/workspace/Conversation/Conversation'));
 type Profile = NonNullable<Awaited<ReturnType<typeof getChat>>>;
@@ -133,7 +134,7 @@ export function Workspace({ profile: initialProfile, source: initialSource, hist
     if (choice.provider === provider) setSession((current) => ({ ...current, model: choice.model, configVersion }));
   }, [configVersion, provider]);
   const rememberDraft = useCallback((draft: Draft) => {
-    if (draft.text || draft.files.length || draft.quotes?.length) drafts.current.set(session.id, draft);
+    if (draft.text || draft.files.length || draft.quotes?.length || draft.scriptReference) drafts.current.set(session.id, draft);
     else drafts.current.delete(session.id);
   }, [session.id]);
   const selectSession = useCallback((id: string) => {

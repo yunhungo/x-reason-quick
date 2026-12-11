@@ -55,9 +55,26 @@
 .composer-toolbar .composer-send:disabled { background: var(--hover); color: var(--muted); opacity: 1; }
 .composer-attachments { max-block-size: min(148px, 28dvh); overflow-y: auto; padding: 2px; }
 
-.composer-toolbar .search-toggle { padding: 0; }
-.composer-toolbar .search-toggle[aria-pressed='true'] { background: var(--tool-selected); color: var(--accent-text); }
-.composer-toolbar .search-toggle[aria-pressed='true']:hover:enabled { background: var(--tool-selected-hover); }
+.composer-toolbar :is(.search-toggle, .agent-toggle) { padding: 0; }
+.composer-toolbar :is(.search-toggle, .agent-toggle)[aria-pressed='true'] { background: var(--tool-selected); color: var(--accent-text); }
+.composer-toolbar :is(.search-toggle, .agent-toggle)[aria-pressed='true']:hover:enabled { background: var(--tool-selected-hover); }
+.composer-script-reference {
+  display: inline-flex;
+  justify-self: start;
+  align-items: center;
+  gap: 5px;
+  max-inline-size: 100%;
+  margin: 2px 5px;
+  padding-inline-start: 6px;
+  border-radius: 6px;
+  background: var(--selected);
+  color: var(--accent-text);
+  font-size: 12px;
+
+  > span { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .workspace-icon { inline-size: 14px; block-size: 14px; }
+  .icon-control { inline-size: 24px; block-size: 24px; min-block-size: 24px; }
+}
 
 @media (max-width: 380px) {
   .chat-composer { padding-inline: 4px; }

@@ -3,23 +3,6 @@
  * @description 沿同一阅读列排布用户气泡、助手正文和消息操作
  * @author yunhungo
  */
-.page-script-proposal {
-  display: grid;
-  justify-items: start;
-  gap: .2rem;
-  padding: .55rem .7rem;
-  background: var(--surface-subtle);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  min-inline-size: 0;
-
-  details { width: 100%; min-inline-size: 0; }
-  summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
-  summary .muted { margin-inline-start: .5rem; font-weight: 400; }
-  pre { max-inline-size: 100%; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); }
-  button { color: var(--accent-text); min-block-size: 28px; padding-inline: .35rem; }
-  > .muted { max-inline-size: 100%; overflow-wrap: anywhere; }
-}
 .conversation-message {
   min-inline-size: 0;
   overflow-wrap: anywhere;
@@ -35,7 +18,7 @@
 .conversation-message[data-role='assistant'][data-settled] { contain: layout style; }
 .conversation-message[data-role='user'] {
   justify-self: end;
-  max-inline-size: min(84%, 56ch);
+  max-inline-size: min(90%, 65ch);
   font-size: 14.5px;
   line-height: 1.62;
   display: grid;
@@ -45,12 +28,16 @@
 .conversation-message .user-text { margin: 0; white-space: pre-wrap; user-select: text; }
 .conversation-message a { color: var(--accent-text); text-underline-offset: .18em; }
 .message-files { justify-content: end; inline-size: max-content; max-inline-size: 100%; }
-.conversation-message[data-role='user'] .message-body:not(:empty) {
+.user-message-content {
   min-inline-size: 0;
-  padding: 9px 14px;
+  display: grid;
+  gap: 5px;
+  padding: 7px 11px;
   border: 1px solid var(--line);
-  border-radius: 18px 18px 5px 18px;
+  border-radius: 13px 13px 4px 13px;
   background: var(--surface-subtle);
+
+  &:not(:has(.message-quotes, .message-body:not(:empty))) { display: none; }
 }
 .message-quotes {
   display: grid;
@@ -61,21 +48,21 @@
 .message-quote {
   position: relative;
   margin: 0;
-  padding: 2px 5px;
-  border: 1px solid var(--line);
+  padding: 0;
+  padding-inline-start: 4px;
+  border: 0;
   border-inline-start: 2px solid var(--accent-line);
-  border-radius: 8px;
-  background: var(--surface-subtle);
-  color: var(--muted);
+  border-radius: 2px;
+  color: var(--ink-secondary);
   font-size: 12px;
   line-height: 1.5;
 
-  &:has(> .message-quote-toggle) { padding-inline-end: 28px; }
+  &:has(> .message-quote-toggle) { padding-inline-end: 23px; }
   &[data-expanded='false'] .message-quote-text:not([data-quote-target]) {
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    max-block-size: 3lh;
+    -webkit-line-clamp: 2;
+    max-block-size: 2lh;
     overflow: hidden;
   }
 }
@@ -83,10 +70,10 @@
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
-  gap: 7px;
-  padding: 3px 4px;
+  gap: 5px;
+  padding: 3px 3px;
 
-  .workspace-icon { inline-size: 13px; block-size: 13px; margin-block-start: 2px; color: var(--accent-text); }
+  .workspace-icon { inline-size: 12px; block-size: 12px; margin-block-start: 2px; color: var(--muted); }
 }
 .message-quote-jump {
   inline-size: 100%;
@@ -109,11 +96,11 @@
 .message-quote-text { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .message-quote .message-quote-toggle {
   position: absolute;
-  inset-block-start: 2px;
-  inset-inline-end: 2px;
-  inline-size: 24px;
-  block-size: 24px;
-  min-block-size: 24px;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: 22px;
+  block-size: 22px;
+  min-block-size: 22px;
   user-select: none;
 
   .workspace-icon { inline-size: 12px; block-size: 12px; transition: transform 140ms ease; }

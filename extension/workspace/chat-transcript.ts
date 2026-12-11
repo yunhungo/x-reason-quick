@@ -10,18 +10,21 @@ import type { HistoryMessage } from './conversation-history';
 import { hasSearchActivity } from './search-activity';
 import { sdkCitationAnchors } from './citation-anchors';
 import { scriptDraftSchema } from '@/extension/web-agent/script-contract';
+import { pendingScriptActions } from './script-tool-actions';
 
 export function proposedPageScripts(parts: WorkspaceMessage['parts']) {
   return parts.flatMap((part) => {
-    if (part.type !== 'tool-proposePageScript' || part.state !== 'output-available' || !('draft' in part.output)) return [];
+    if ((part.type !== 'tool-proposePageScript' && part.type !== 'tool-revisePageScript') ||
+        part.state !== 'output-available' || !('draft' in part.output)) return [];
     const draft = scriptDraftSchema.safeParse(part.output.draft);
     return draft.success ? [draft.data] : [];
-  }).slice(0, 5);
+  });
 }
 
 type SavedAttachment = CompleteAttachment & { bytes?: number; storedTextSize?: boolean };
 
-function visibleMessage({ id, role, parts, metadata }: WorkspaceMessage): HistoryMessage[] {
+function visibleMessage(message: WorkspaceMessage, live = false): HistoryMessage[] {
+  const { id, role, parts, metadata } = message;
   if (role !== 'user' && role !== 'assistant') return [];
   const citations = new Map<string, Extract<HistoryMessage['parts'][number], { type: 'source-url' }>>();
   const content = parts.flatMap((part): HistoryMessage['parts'] => {
@@ -63,12 +66,13 @@ function visibleMessage({ id, role, parts, metadata }: WorkspaceMessage): Histor
   });
   const pageScripts = role === 'assistant' ? proposedPageScripts(parts) : [];
   const info = messageMetadata.safeParse(pageScripts.length ? { ...metadata, pageScripts } : metadata).data;
-  return content.length || (role === 'assistant' && (hasSearchActivity(info) || info?.pageScripts?.length))
+  return content.length || (role === 'assistant' && (hasSearchActivity(info) || info?.pageScripts?.length ||
+    live && pendingScriptActions(message).length))
     ? [{ id, role, parts: content, ...(info && { metadata: info }) }] : [];
 }
 
 export function transcript(messages: WorkspaceMessage[]): HistoryMessage[] {
-  return messages.flatMap(visibleMessage).map(settleStoredSearch);
+  return messages.flatMap((message) => visibleMessage(message)).map(settleStoredSearch);
 }
 
 export function createTranscript() {
@@ -76,7 +80,7 @@ export function createTranscript() {
   return (messages: WorkspaceMessage[]) => messages.flatMap((message) => {
     const cached = cache.get(message);
     if (cached) return cached;
-    const visible = visibleMessage(message);
+    const visible = visibleMessage(message, true);
     cache.set(message, visible);
     return visible;
   });

@@ -27,11 +27,12 @@ export function prepareAgentMessages(messages: ModelMessage[], options: {
   keepToolHistory: boolean;
   keepTurnReasoning: boolean;
   keepHostedResults: boolean;
+  keepCurrentToolResults?: boolean;
 }) {
   const start = lastUserIndex(messages);
   return messages.flatMap((message, index): ModelMessage[] => {
     const currentTurn = start >= 0 && index > start;
-    const keepTools = options.keepToolHistory || (currentTurn && options.keepHostedResults);
+    const keepTools = options.keepToolHistory || (currentTurn && (options.keepHostedResults || options.keepCurrentToolResults));
     if (message.role === 'tool' && !keepTools) return [];
     if (message.role !== 'assistant' || typeof message.content === 'string') return [message];
 

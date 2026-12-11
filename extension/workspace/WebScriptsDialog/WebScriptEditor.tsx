@@ -4,15 +4,17 @@
  * @author yunhungo
  */
 import { useId } from 'react';
-import type { ScriptCommand, ScriptEdit } from '@/extension/web-agent/script-protocol';
+import type { ScriptCommand } from '@/extension/web-agent/script-protocol';
 import { codeLimit } from '@/extension/web-agent/script-contract';
+import type { ScriptDraft } from '@/extension/web-agent/script-contract';
+import { ScriptScopeField } from './ScriptScopeField';
 
 type Props = {
-  script: ScriptEdit;
+  script: ScriptDraft;
   url: URL;
   locked: boolean;
   running: boolean;
-  onChange: (script: ScriptEdit) => void;
+  onChange: (script: ScriptDraft) => void;
   onExecute: (command: ScriptCommand) => Promise<boolean>;
   onBack: () => void;
 };
@@ -30,14 +32,7 @@ export function WebScriptEditor({ script, url, locked, running, onChange, onExec
       <input id={`${id}-name`} value={script.name} maxLength={80} required disabled={locked}
         onChange={(event) => onChange({ ...script, name: event.target.value })} />
     </div>
-    <div className='web-script-field'>
-      <label htmlFor={`${id}-scope`}>适用范围</label>
-      <select id={`${id}-scope`} value={script.path === null ? 'site' : 'page'} disabled={locked} onChange={(event) =>
-        onChange({ ...script, path: event.target.value === 'site' ? null : url.pathname })}>
-        <option value='page'>本页 · {url.pathname}</option>
-        <option value='site'>整个网站 · {url.host}</option>
-      </select>
-    </div>
+    <ScriptScopeField path={script.path} url={url} disabled={locked} onChange={(path) => onChange({ ...script, path })} />
     <div className='web-script-field'>
       <label htmlFor={`${id}-code`}>JavaScript</label>
       <textarea id={`${id}-code`} value={script.code} rows={9} maxLength={codeLimit} required disabled={locked}
@@ -46,7 +41,7 @@ export function WebScriptEditor({ script, url, locked, running, onChange, onExec
         onChange={(event) => onChange({ ...script, code: event.target.value })} />
     </div>
     <div className='web-script-editor-actions'>
-      <button className='quiet-control' type='button' disabled={locked} onClick={onBack}>返回列表</button>
+      <button className='quiet-control' type='button' onClick={onBack}>关闭</button>
       {running && <button className='quiet-control' type='button' disabled={locked}
         onClick={() => void onExecute({ kind: 'pause', id: script.id })}>撤销</button>}
       <button className='quiet-control' type='button' disabled={locked || !complete}

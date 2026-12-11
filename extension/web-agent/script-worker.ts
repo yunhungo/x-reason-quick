@@ -3,8 +3,9 @@
  * @description 串行维护本机脚本库并同步当前网页与获准自动运行的页面
  * @author yunhungo
  */
-import { hostPermission, matchesPage, pageURL, savedScriptSchema, scriptLimit, scriptStorageKey } from './script-contract';
-import type { SavedScript } from './script-contract';
+import { hostPermission, matchesPage, pageURL, scriptLimit, scriptStorageKey } from './script-contract';
+import type { SavedScript, ScriptDraft } from './script-contract';
+import { readScriptLibrary } from './script-library';
 import { parsePageScript } from './script-parser';
 import { injectionTarget, pageChanged } from './page-target';
 import type { PageTarget } from './page-target';
@@ -20,17 +21,8 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function scriptsFromStorage() {
-  const { [scriptStorageKey]: values } = await chrome.storage.local.get(scriptStorageKey);
-  if (!Array.isArray(values)) return [];
-  return values.slice(0, scriptLimit).flatMap((value: unknown) => {
-    const saved = savedScriptSchema.safeParse(value);
-    return saved.success ? [saved.data] : [];
-  });
-}
-
-function compiled<T extends Omit<SavedScript, 'autoRun'>>(script: T) {
-  return { ...script, rules: parsePageScript(script.code) };
+function compiled({ id, name, code, origin, path, base }: ScriptDraft) {
+  return { id, name, code, origin, path, rules: parsePageScript(code), ...(base && base.id !== id && { replaces: base.id }) };
 }
 
 async function inject(target: chrome.scripting.InjectionTarget, url: string, effect: PageEffect) {
@@ -49,7 +41,7 @@ function autoEffects(scripts: SavedScript[], url: URL): PageEffect {
   }) };
 }
 
-async function syncOpenTabs(source: PageTarget, url: URL, scripts: SavedScript[], id: string) {
+async function syncOpenTabs(source: PageTarget, url: URL, scripts: SavedScript[], change: PageEffect) {
   const origin = hostPermission(url);
   const [tabs, permitted] = await Promise.all([chrome.tabs.query({ url: origin }), chrome.permissions.contains({ origins: [origin] })]);
   const current = { id: source.tabId, url: source.url };
@@ -59,7 +51,7 @@ async function syncOpenTabs(source: PageTarget, url: URL, scripts: SavedScript[]
     const page = pageURL(tab.url);
     if (!page || page.origin !== url.origin) return;
     const target = tab.id === source.tabId ? injectionTarget(source) : { tabId: tab.id, frameIds: [0] };
-    await inject(target, tab.url, { kind: 'remove', id });
+    await inject(target, tab.url, change);
     if (permitted) await inject(target, tab.url, autoEffects(scripts, page));
   }));
 }
@@ -69,25 +61,33 @@ async function manage(target: PageTarget, command: ScriptCommand): Promise<Scrip
   if (!url) throw new Error(pageChanged);
   const injection = injectionTarget(target);
   let running = await inject(injection, target.url, { kind: 'status' });
-  let scripts = await scriptsFromStorage();
+  let scripts = await readScriptLibrary();
   const existing = 'id' in command ? scripts.find((script) => script.id === command.id && matchesPage(script, url)) : undefined;
   if (command.kind === 'save' || command.kind === 'preview') {
     const { script } = command;
-    const previous = scripts.find(({ id }) => id === script.id);
+    const { base, ...edit } = script;
+    const previous = scripts.find(({ id }) => id === (base?.id ?? edit.id));
     if (!matchesPage(script, url) || previous && !matchesPage(previous, url)) throw new Error('此脚本不适用于当前页面。');
+    if (base && base.revision !== previous?.revision) throw new Error('这个脚本已更新或删除，请从脚本库打开当前版本。');
     if (command.kind === 'preview') {
       running = await inject(injection, target.url, { kind: 'run', script: compiled(script) });
     } else {
       await inject(injection, target.url, { kind: 'validate', script: compiled(script) });
       if (!previous && scripts.length >= scriptLimit) throw new Error('脚本库已满，请删除一个脚本。');
-      const saved = { ...script, autoRun: previous?.autoRun ?? false };
+      const changed = previous && (previous.name !== script.name || previous.path !== script.path || previous.code !== script.code);
+      if (!base && changed) throw new Error('脚本库已有更新版本，请从列表编辑。');
+      const saved: SavedScript = { ...edit, id: previous?.id ?? edit.id, autoRun: previous?.autoRun ?? false,
+        revision: (previous?.revision ?? 0) + Number(Boolean(changed)) };
       scripts = previous ? scripts.map((row) => row.id === saved.id ? saved : row) : [saved, ...scripts];
       await chrome.storage.local.set({ [scriptStorageKey]: scripts });
-      if (previous || running.some(({ id }) => id === script.id)) await syncOpenTabs(target, url, scripts, script.id);
+      if (previous || running.some(({ id }) => id === script.id))
+        await syncOpenTabs(target, url, scripts, { kind: 'save', script: compiled(saved), previewId: edit.id });
       running = await inject(injection, target.url, { kind: 'status' });
     }
   } else if (command.kind === 'run') {
     if (!existing) throw new Error('找不到适用于当前页面的脚本。');
+    if (command.revision !== undefined && command.revision !== existing.revision)
+      throw new Error('脚本已有更新，请重新打开当前版本。');
     running = await inject(injection, target.url, { kind: 'run', script: compiled(existing) });
   } else if (command.kind === 'pause') {
     running = await inject(injection, target.url, { kind: 'pause', id: command.id });
@@ -98,7 +98,7 @@ async function manage(target: PageTarget, command: ScriptCommand): Promise<Scrip
     scripts = command.kind === 'delete' ? scripts.filter(({ id }) => id !== existing.id)
       : scripts.map((row) => row.id === existing.id ? { ...row, autoRun: command.enabled } : row);
     await chrome.storage.local.set({ [scriptStorageKey]: scripts });
-    await syncOpenTabs(target, url, scripts, existing.id);
+    await syncOpenTabs(target, url, scripts, { kind: 'remove', id: existing.id });
     running = await inject(injection, target.url, { kind: 'status' });
   }
   return { scripts: scripts.filter((script) => matchesPage(script, url)), running };
@@ -127,7 +127,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
   const url = pageURL(tab.url);
   if (!url) return;
   void serialize(async () => {
-    const scripts = await scriptsFromStorage();
+    const scripts = await readScriptLibrary();
     if (!scripts.some((script) => script.autoRun && script.origin === url.origin)) return;
     if (!await chrome.permissions.contains({ origins: [hostPermission(url)] })) return;
     await inject({ tabId, frameIds: [0] }, url.href, autoEffects(scripts, url));

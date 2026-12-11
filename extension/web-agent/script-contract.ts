@@ -39,16 +39,23 @@ export const scriptDraftInput = z.object({
   name: z.string().trim().min(1).max(80),
   code: z.string().trim().min(1).max(codeLimit),
 });
-export const scriptDraftSchema = scriptDraftInput.extend({
+export const scriptEditSchema = scriptDraftInput.extend({
   id: z.uuid(),
   origin: scriptOrigin,
-  path: scriptPath,
+  path: scriptPath.nullable(),
 });
-export const savedScriptSchema = scriptDraftSchema.extend({ path: scriptPath.nullable(), autoRun: z.boolean() });
+const scriptRevision = z.number().int().nonnegative();
+export const scriptDraftSchema = scriptEditSchema.extend({
+  base: z.object({ id: z.uuid(), revision: scriptRevision }).optional(),
+});
+export const savedScriptSchema = scriptEditSchema.extend({ autoRun: z.boolean(), revision: scriptRevision.default(0) });
+export const scriptReferenceSchema = scriptEditSchema.pick({ id: true, name: true, origin: true, path: true });
 
+export type ScriptEdit = z.infer<typeof scriptEditSchema>;
 export type ScriptDraft = z.infer<typeof scriptDraftSchema>;
 export type SavedScript = z.infer<typeof savedScriptSchema>;
 export type ScriptScope = Pick<SavedScript, 'origin' | 'path'>;
+export type ScriptReference = z.infer<typeof scriptReferenceSchema>;
 export type RunningScript = Pick<SavedScript, 'id' | 'name'>;
 
 export function matchesPage(script: ScriptScope, url: URL) {

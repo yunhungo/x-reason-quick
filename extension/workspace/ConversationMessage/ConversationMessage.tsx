@@ -19,8 +19,7 @@ import { citationAnchorsSchema } from '@/extension/workspace/citation-anchors';
 import { createCitationSelector } from './message-citation-sources';
 import { MessageCitations } from './MessageCitations';
 import { MessageQuoteCard } from './MessageQuoteCard';
-import type { ScriptDraft } from '@/extension/web-agent/script-contract';
-import { PageScriptProposal } from './PageScriptProposal';
+import { PageScriptCards } from './PageScriptCards';
 import './ConversationMessage.scss';
 
 const outcomes: Record<string, string> = { stopped: '已停止', interrupted: '回答中断', length: '已达输出上限', filtered: '回答被服务商过滤' };
@@ -31,12 +30,11 @@ type Props = {
   pricing: Record<string, ModelPricing>;
   onOpenSettings: () => void;
   onJumpQuote?: (quote: MessageQuote) => void;
-  pageUrl?: string;
-  onReviewScript?: (draft: ScriptDraft) => void;
 };
 
-export const ConversationMessage = memo(function ConversationMessage({ role, pricing, onOpenSettings, onJumpQuote, pageUrl, onReviewScript }: Props) {
+export const ConversationMessage = memo(function ConversationMessage({ role, pricing, onOpenSettings, onJumpQuote }: Props) {
   const messageId = useAuiState((s) => s.message.id);
+  const isLast = useAuiState((s) => s.message.isLast);
   // The transcript adapter supplies validated custom metadata.
   const quotes = useAuiState((s) => role === 'user' ? s.message.metadata.custom.quotes as MessageMetadata['quotes'] : undefined);
   const pageScripts = useAuiState((s) => role === 'assistant' ? s.message.metadata.custom.pageScripts as MessageMetadata['pageScripts'] : undefined);
@@ -58,13 +56,7 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   const [selectCitations] = useState(createCitationSelector);
   const citations = useAuiState((s) => selectCitations(s.message.content));
 
-  return <MessagePrimitive.Root className='conversation-message' role='group' aria-label={user ? '你' : '助手'}
-    data-role={role} data-message-id={messageId} data-settled={!running || undefined} tabIndex={-1}>
-    {user && <div className='chat-files message-files'><MessagePrimitive.Attachments>{() => <ChatAttachment />}</MessagePrimitive.Attachments></div>}
-    {quotes && quotes.length > 0 && <div className='message-quotes' role='group' aria-label='引用内容'>
-      {quotes.map((quote, index) => <MessageQuoteCard key={index} quote={quote} onJump={onJumpQuote} />)}
-    </div>}
-    <div className='message-body'>
+  const body = <div className='message-body'>
       {!user && <MessageSearchActivity />}
       <MessagePrimitive.Parts>
       {({ part }) => {
@@ -77,8 +69,19 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
         return <MarkdownContent text={part.text} streaming={part.status.type === 'running'} citations={citations}
           citationAnchors={anchors === undefined ? undefined : citationAnchorsSchema.safeParse(anchors).data} />;
       }}
-    </MessagePrimitive.Parts></div>
-    {pageScripts?.map((draft) => <PageScriptProposal key={draft.id} draft={draft} pageUrl={pageUrl} onReview={onReviewScript} />)}
+    </MessagePrimitive.Parts>
+  </div>;
+
+  return <MessagePrimitive.Root className='conversation-message' role='group' aria-label={user ? '你' : '助手'}
+    data-role={role} data-message-id={messageId} data-settled={!running || undefined} tabIndex={-1}>
+    {user && <div className='chat-files message-files'><MessagePrimitive.Attachments>{() => <ChatAttachment />}</MessagePrimitive.Attachments></div>}
+    {user ? <div className='user-message-content'>
+      {quotes && quotes.length > 0 && <div className='message-quotes' role='group' aria-label='引用内容'>
+        {quotes.map((quote, index) => <MessageQuoteCard key={index} quote={quote} onJump={onJumpQuote} />)}
+      </div>}
+      {body}
+    </div> : body}
+    {!user && (isLast || pageScripts?.length) ? <PageScriptCards messageId={messageId} drafts={pageScripts} /> : null}
     {!user && hasAnswer && <MessageCitations citations={citations} />}
     <footer className='message-meta'>
       {typeof createdAt === 'number' && <ChatTime value={createdAt} />}

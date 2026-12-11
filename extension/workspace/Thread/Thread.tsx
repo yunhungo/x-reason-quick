@@ -3,15 +3,15 @@
  * @description 将 assistant-ui 官方 Thread 布局接到扩展的工具栏和输入框
  * @author yunhungo
  */
-import { AuiIf, ThreadPrimitive } from '@assistant-ui/react';
-import { useCallback } from 'react';
+import { AuiIf, ComposerPrimitive, ThreadPrimitive, useAui } from '@assistant-ui/react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import type { ModelPricing } from '@/extension/workspace/pricing';
 import { ConversationMessage } from '@/extension/workspace/ConversationMessage/ConversationMessage';
 import { SelectionQuoteBar } from '@/extension/workspace/SelectionQuoteBar/SelectionQuoteBar';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 import type { MessageQuote } from '@/extension/workspace/conversation-history';
-import type { ScriptDraft } from '@/extension/web-agent/script-contract';
+import { browserImageDrag, droppedImageFile, droppedImageURL } from './dropped-image';
 
 // Adapted from assistant-ui's Elements Thread (MIT), with extension-specific composer and status slots.
 // Copyright (c) 2026 AgentbaseAI Inc. MIT license terms are reproduced in the project LICENSE.
@@ -24,20 +24,55 @@ type Props = {
   onOpenSettings: () => void;
   onQuote: (quote: MessageQuote) => void;
   onJumpQuote: (quote: MessageQuote) => void;
-  pageUrl?: string;
-  onReviewScript: (draft: ScriptDraft) => void;
+  attachmentDisabled: boolean;
   transcriptRef: RefObject<HTMLDivElement | null>;
   quoteJumpActive: boolean;
   quoteDisabled: boolean;
 };
 
 export function Thread({ toolbar, composer, children, pricing, onOpenSettings, onQuote, onJumpQuote, transcriptRef,
-  quoteJumpActive, quoteDisabled, pageUrl, onReviewScript }: Props) {
+  quoteJumpActive, quoteDisabled, attachmentDisabled }: Props) {
+  const aui = useAui();
+  const [imageDragging, setImageDragging] = useState(false);
+  const [dropError, setDropError] = useState('');
+  const current = useRef({ disabled: attachmentDisabled, mounted: true });
+  useEffect(() => {
+    const state = current.current;
+    state.mounted = true;
+    return () => { state.mounted = false; };
+  }, []);
+  useEffect(() => { current.current.disabled = attachmentDisabled; }, [attachmentDisabled]);
+  useEffect(() => {
+    if (!dropError) return;
+    const timer = setTimeout(() => setDropError(''), 4500);
+    return () => clearTimeout(timer);
+  }, [dropError]);
   const renderMessage = useCallback(({ message }: { message: { role: string } }) =>
     <ConversationMessage role={message.role === 'user' ? 'user' : 'assistant'} pricing={pricing}
-      onOpenSettings={onOpenSettings} onJumpQuote={onJumpQuote} pageUrl={pageUrl} onReviewScript={onReviewScript} />,
-  [pricing, onOpenSettings, onJumpQuote, pageUrl, onReviewScript]);
-  return <ThreadPrimitive.Root className='conversation'>
+      onOpenSettings={onOpenSettings} onJumpQuote={onJumpQuote} />,
+  [pricing, onOpenSettings, onJumpQuote]);
+  return <ComposerPrimitive.AttachmentDropzone asChild disabled={attachmentDisabled}
+    onDragOverCapture={(event) => {
+      if (!browserImageDrag(event.dataTransfer)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = attachmentDisabled ? 'none' : 'copy';
+      if (!attachmentDisabled) setImageDragging(true);
+    }}
+    onDragLeaveCapture={(event) => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setImageDragging(false);
+    }}
+    onDropCapture={(event) => {
+      setImageDragging(false);
+      const url = droppedImageURL(event.dataTransfer);
+      if (!url) return;
+      event.preventDefault();
+      if (attachmentDisabled) return;
+      setDropError('');
+      void droppedImageFile(url).then(async (file) => {
+        if (current.current.mounted && !current.current.disabled) await aui.composer().addAttachment(file).catch(() => {});
+      }, () => { if (current.current.mounted) setDropError('无法读取拖入的图片。'); });
+    }}>
+  <ThreadPrimitive.Root className='conversation' data-image-dragging={imageDragging && !attachmentDisabled || undefined}>
     <ThreadPrimitive.Viewport className='conversation-feed' autoScroll={!quoteJumpActive}>
       {toolbar}
       <div className='thread-column'>
@@ -51,9 +86,12 @@ export function Thread({ toolbar, composer, children, pricing, onOpenSettings, o
         <ThreadPrimitive.ViewportFooter className='composer-shell'>
           <ThreadPrimitive.ScrollToBottom className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'><WorkspaceIcon name='chevron-down' /></ThreadPrimitive.ScrollToBottom>
           {composer}
+          <span className='conversation-drop-hint'>松开添加图片或文件</span>
+          {dropError && <p className='conversation-drop-error' role='status'>{dropError}</p>}
         </ThreadPrimitive.ViewportFooter>
       </div>
     </ThreadPrimitive.Viewport>
     {!quoteDisabled && <SelectionQuoteBar transcriptRef={transcriptRef} onQuote={onQuote} />}
-  </ThreadPrimitive.Root>;
+  </ThreadPrimitive.Root>
+  </ComposerPrimitive.AttachmentDropzone>;
 }

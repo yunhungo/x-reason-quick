@@ -84,18 +84,19 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
     maxOutputTokens: thinking ? 8192 : 4096,
     maxRetries: 0,
     timeout: thinking ? 150000 : 90000,
-    stopWhen: stepCountIs(5),
+    ...(!webAgentEnabled && { stopWhen: stepCountIs(5) }),
     prepareCall: (call) => ({ ...call, includeRawChunks }),
     prepareStep: ({ messages, stepNumber }) => ({
       messages: prepareAgentMessages(usesDeepSeekFiles(connection) ? deepSeekDocumentMessages(messages) : messages, {
         keepToolHistory: pageToolEnabled,
         keepTurnReasoning: capabilities.supportsToolsWhileThinking && (pageToolEnabled || webAgentEnabled || Boolean(searchTool)),
-        keepHostedResults: stepNumber > 0 && (webAgentEnabled || Boolean(searchTool)),
+        keepHostedResults: stepNumber > 0 && Boolean(searchTool),
+        keepCurrentToolResults: webAgentEnabled,
       }),
     }),
     tools: {
       ...(searchTool && { web_search: searchTool }),
-      ...createPageTools(target),
+      ...createPageTools(webAgentEnabled ? source : null, target),
       readPage: tool({
         description: '读取用户已选中的来源网页文字，发送前需用户确认。',
         inputSchema: z.object({}),

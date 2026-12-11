@@ -18,12 +18,13 @@ type Props = {
   menu?: boolean;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  portal?: Element;
 };
 
 const menuItems = '[role="menuitemradio"]:not(:disabled)';
 
 export function WorkspacePopover({ trigger, className, label, children, align = 'start', side = 'top',
-  menu = false, open, onOpenChange }: Props) {
+  menu = false, open, onOpenChange, portal }: Props) {
   const [localOpen, setLocalOpen] = useState(false);
   const [placement, setPlacement] = useState<'top' | 'bottom'>('top');
   const anchor = useRef<HTMLButtonElement>(null);
@@ -35,7 +36,8 @@ export function WorkspacePopover({ trigger, className, label, children, align = 
   const keyboardStart = useRef<'first' | 'last' | 'checked'>('checked');
 
   function show(direction: typeof keyboardStart.current = 'checked') {
-    setPlacement(side === 'auto' ? ((anchor.current?.getBoundingClientRect().top ?? 0) < window.innerHeight / 2 ? 'bottom' : 'top') : side);
+    const height = anchor.current?.ownerDocument.defaultView?.innerHeight ?? window.innerHeight;
+    setPlacement(side === 'auto' ? ((anchor.current?.getBoundingClientRect().top ?? 0) < height / 2 ? 'bottom' : 'top') : side);
     keyboardStart.current = direction;
     change(true);
   }
@@ -55,7 +57,8 @@ export function WorkspacePopover({ trigger, className, label, children, align = 
 
     function dismiss(event: Event) {
       const target = event.target;
-      if (target instanceof Node && !content?.contains(target) && !button?.contains(target)) change(false);
+      const view = (event.currentTarget as Document).defaultView;
+      if (view && target instanceof view.Node && !content?.contains(target) && !button?.contains(target)) change(false);
     }
     function escape(event: globalThis.KeyboardEvent) {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
@@ -63,17 +66,22 @@ export function WorkspacePopover({ trigger, className, label, children, align = 
       change(false);
       button?.focus({ preventScroll: true });
     }
-    const owner = content.ownerDocument;
-    owner.addEventListener('pointerdown', dismiss);
-    owner.addEventListener('focusin', dismiss);
-    owner.addEventListener('keydown', escape);
+    const panelDocument = content.ownerDocument;
+    const documents = panelDocument === document ? [document] : [panelDocument, document];
+    for (const doc of documents) {
+      doc.addEventListener('pointerdown', dismiss);
+      doc.addEventListener('focusin', dismiss);
+      doc.addEventListener('keydown', escape);
+    }
     return () => {
-      owner.removeEventListener('pointerdown', dismiss);
-      owner.removeEventListener('focusin', dismiss);
-      owner.removeEventListener('keydown', escape);
+      for (const doc of documents) {
+        doc.removeEventListener('pointerdown', dismiss);
+        doc.removeEventListener('focusin', dismiss);
+        doc.removeEventListener('keydown', escape);
+      }
       if (content.isConnected) content.hidePopover?.();
     };
-  }, [change, menu, state]);
+  }, [change, menu, portal, state]);
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (!menu || event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing) return;
@@ -114,6 +122,6 @@ export function WorkspacePopover({ trigger, className, label, children, align = 
           change(false);
           anchor.current?.focus({ preventScroll: true });
         }
-      }}>{children}</div>, document.body)}
+      }}>{children}</div>, portal ?? document.body)}
   </>;
 }

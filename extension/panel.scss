@@ -3,6 +3,9 @@
  * @description 扩展工具栏主题与透明面板视觉令牌
  * @author yunhungo
  */
+@use 'workspace/WorkspacePopover/WorkspacePopover';
+@use 'workspace/WebScriptsDialog/WebScriptsPopup';
+
 :root {
   color-scheme: light dark;
   --surface: #ffffffa8;
