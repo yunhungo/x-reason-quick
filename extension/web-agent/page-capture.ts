@@ -15,7 +15,7 @@ type Region = { ref?: string; selector?: string };
 export type ScreenshotAccessPrompt = { skip: () => void };
 export type ShowScreenshotAccess = (prompt: ScreenshotAccessPrompt | null) => void;
 type CaptureResult = { image: string; detail: string } | { error: string; needsAccess?: true };
-const screenshotPermission = '请在来源网页点击浏览器工具栏上的 DSQuick 图标，授予当前页截图权限。';
+const screenshotPermission = '请在来源网页点击浏览器工具栏上的 ReasonQuick 图标，授予当前页截图权限。';
 
 function prepareCapture(url: string, captureId: string, { ref, selector }: Region): Snapshot | { error: string } {
   if (location.href !== url) return { error: '来源网页已变化。' };

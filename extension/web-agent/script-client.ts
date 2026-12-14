@@ -11,7 +11,7 @@ import type { PageTarget } from './page-target';
 export async function scriptCommand(target: PageTarget, command: ScriptCommand) {
   const response: unknown = await chrome.runtime.sendMessage({ type: scriptMessageType, target, command });
   const parsed = scriptReplySchema.safeParse(response);
-  if (!parsed.success) throw new Error('网页脚本服务不可用，请重新打开 DSQuick。');
+  if (!parsed.success) throw new Error('网页脚本服务不可用，请重新打开 ReasonQuick。');
   if (!parsed.data.ok) throw new Error(parsed.data.error);
   return parsed.data.state;
 }

@@ -6,7 +6,7 @@
 import { renderSandboxedMermaid } from './render-mermaid-sandbox';
 
 export async function renderMermaid(code: string, dark: boolean, signal: AbortSignal) {
-  const svg = import.meta.env.DSQUICK_EXTENSION
+  const svg = import.meta.env.REASONQUICK_EXTENSION
     ? await renderSandboxedMermaid(code, dark, signal)
     : await (await import('./mermaid-svg')).renderMermaidSvg(code, dark, signal);
   if (signal.aborted) return;

@@ -41,7 +41,7 @@ import sourceStyles from './source.scss?inline';
   previewLabel.className = 'snap-preview-label';
   preview.append(previewLabel);
   const frame = document.createElement('iframe');
-  frame.title = 'DSQuick';
+  frame.title = 'ReasonQuick';
   frame.allow = 'clipboard-write';
   // Keep media queries independent of the last explicit panel theme.
   frame.style.setProperty('color-scheme', 'light dark', 'important');

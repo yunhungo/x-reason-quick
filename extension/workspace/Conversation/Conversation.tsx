@@ -480,7 +480,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
   if (screenshotAccess) {
     prompt = <ComposerPrompt className='screenshot-access' actions={
       <button type='button' className='quiet-control' onClick={screenshotAccess.skip}>跳过</button>
-    }>点击浏览器工具栏上的 DSQuick 图标，授权后会继续截图。</ComposerPrompt>;
+    }>点击浏览器工具栏上的 ReasonQuick 图标，授权后会继续截图。</ComposerPrompt>;
   } else if (approval) {
     prompt = <ToolActivity key={approval.toolCallId} part={approval} source={pageTurn.current ?? source}
       siteChanged={Boolean(pageTurn.current && !samePageSite(source, pageTurn.current))} canRespond={!running && !saving}

@@ -65,7 +65,7 @@ for (const file of ['provider-routes.js', 'provider-ui.js', 'window-layout.js', 
 const catalog = await readFile(new URL('../shared/providers.json', import.meta.url), 'utf8');
 const manifest = JSON.parse(await readFile(new URL('manifest.json', output), 'utf8'));
 if (precision) {
-  manifest.name = 'DSQuick Agent 精确版';
+  manifest.name = `${manifest.name} Agent 精确版`;
   manifest.permissions.push('debugger');
   await writeFile(new URL('manifest.json', output), JSON.stringify(manifest, null, 2) + '\n');
 }
@@ -91,7 +91,7 @@ const [sourceBundle] = await build({
   publicDir: false,
   logLevel: 'warn',
   build: {
-    lib: { entry: fileURLToPath(new URL('source.js', extensionRoot)), name: 'DSQuickSource', formats: ['iife'] },
+    lib: { entry: fileURLToPath(new URL('source.js', extensionRoot)), name: 'ReasonQuickSource', formats: ['iife'] },
     target: 'chrome116',
     minify: true,
     write: false,
@@ -143,7 +143,7 @@ await build({
   }],
   publicDir: false,
   base: './',
-  define: { 'import.meta.env.DSQUICK_EXTENSION': 'true' },
+  define: { 'import.meta.env.REASONQUICK_EXTENSION': 'true' },
   build: {
     outDir: fileURLToPath(output),
     emptyOutDir: false,

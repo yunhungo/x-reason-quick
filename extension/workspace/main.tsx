@@ -21,7 +21,7 @@ if (embedded) document.documentElement.dataset.embedded = 'true';
 
 async function mount() {
   const panel = embedded ? getWorkspacePanel(requestedId ?? '') : null;
-  if (embedded && !panel) throw new Error('聊天只能在 DSQuick 面板内打开');
+  if (embedded && !panel) throw new Error('聊天只能在 ReasonQuick 面板内打开');
   if (panel?.searchParams.has('floating')) document.documentElement.dataset.floating = 'true';
   const chatId = requestedId ?? (await listChats()).find(({ id }) => id === legacyChatId)?.id;
   const { theme } = await chrome.storage.local.get('theme');

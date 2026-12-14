@@ -494,7 +494,7 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
       return {};
     }
     if (!Number.isInteger(tabId) || tabId <= 0)
-      throw new Error('请在目标网页点击 DSQuick 图标');
+      throw new Error('请在目标网页点击 ReasonQuick 图标');
     const tab = await chrome.tabs.get(tabId);
     if (message.type === 'open-provider' && !controls) {
       await providerSessions.open(tabId, message.service);

@@ -8,7 +8,7 @@ import { pageURL } from './script-contract';
 
 export type PageTarget = { tabId: number; documentId: string; url: string };
 
-export const pageChanged = '来源网页已切换或无法访问，请回到目标网页重新打开 DSQuick。';
+export const pageChanged = '来源网页已切换或无法访问，请回到目标网页重新打开 ReasonQuick。';
 
 export async function capturePageTarget(source: PageSource): Promise<PageTarget> {
   if (!pageURL(source.url)) throw new Error(pageChanged);

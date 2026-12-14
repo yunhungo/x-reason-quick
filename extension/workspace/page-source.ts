@@ -44,7 +44,7 @@ export async function readPageSource(tabId: number): Promise<PageSource | null> 
 }
 
 export async function readSelection(source: PageSource | null) {
-  if (!source) return { error: '请先在目标网页打开 DSQuick 工作台。' };
+  if (!source) return { error: '请先在目标网页打开 ReasonQuick 工作台。' };
   const tab = await chrome.tabs.get(source.id).catch(() => null);
   if (tab?.url !== source.url)
     return { error: '来源网页已变化或无法读取，请从该网页重新打开工作台。' };

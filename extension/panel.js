@@ -57,7 +57,7 @@ async function request(type, extra = {}) {
   if (!result?.ok) {
     if (result?.error === '未知操作' &&
         ['apply-floating-layout', 'floating-layout-state', 'restore-floating-layout', 'reset-floating'].includes(type))
-      throw new Error('请先在扩展页重新加载 DSQuick 后再试');
+      throw new Error('请先在扩展页重新加载 ReasonQuick 后再试');
     throw new Error(result?.error || '操作失败');
   }
   return result;
@@ -262,7 +262,7 @@ async function openWorkspace(configure = false) {
     await request('open-workspace', { chat: service, configure });
   } catch (error) {
     if (error.message !== '未知操作') throw error;
-    notify('请重新加载 DSQuick 扩展后再试。');
+    notify('请重新加载 ReasonQuick 扩展后再试。');
   }
 }
 

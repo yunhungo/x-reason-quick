@@ -26,7 +26,7 @@ def main() -> None:
         parser.error('Run npm run build:extension before packaging')
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    output = args.output_dir / f'DSQuick-Chrome-{manifest["version"]}.zip'
+    output = args.output_dir / f'{manifest["name"]}-Chrome-{manifest["version"]}.zip'
     with TemporaryDirectory(dir=args.output_dir) as temporary:
         archive_path = Path(temporary) / output.name
         with ZipFile(archive_path, 'w', compression=ZIP_DEFLATED) as archive:

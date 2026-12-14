@@ -23,7 +23,7 @@ export function AgentMenu({ host, enabled, disabled, unsupported, mode, onMode, 
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const unavailable = !host ? '在当前网页点击浏览器工具栏上的 DSQuick 图标，即可使用网页 Agent。'
+  const unavailable = !host ? '在当前网页点击浏览器工具栏上的 ReasonQuick 图标，即可使用网页 Agent。'
     : unsupported ? '当前思考档位不支持网页 Agent。请先关闭深度思考或切换模型。' : '';
   const permission = host ? siteModeLabels[mode] : '权限';
   const toggleTitle = unavailable || (mode === 'block' ? '请先选择本站权限' : enabled ? '关闭网页 Agent' : '开启网页 Agent');
