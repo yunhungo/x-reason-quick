@@ -14,13 +14,26 @@ import type { PageCheck } from './task-runtime';
 import { precisionAvailable, precisionClick, precisionType } from './precision-engine';
 import type { PageView } from './page-capabilities';
 import { snapshotLimits, snapshotPage } from './page-snapshot';
+import { snapshotImages } from './page-images';
 import { readSiteMode } from './site-policy';
 import { pageURL } from './script-contract';
 
 export function createPageSession(initial: PageTarget | null, tabs?: ReturnType<typeof createPageTabs>) {
   let current = initial;
   const observed = new Map<string, { selector: string; target: PageTarget }>();
-  async function inspect(query: string, selector?: string, signal?: AbortSignal, view: PageView = 'read', selectors: string[] = []) {
+  async function inspectImages(query: string, selector?: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const document = current;
+    if (!document) return { error: pageChanged };
+    const [frame] = await chrome.scripting.executeScript({
+      target: injectionTarget(document), world: 'ISOLATED', func: snapshotImages,
+      args: [document.url, query, selector ?? '', snapshotLimits],
+    }).catch(() => []);
+    signal?.throwIfAborted();
+    return current === document && frame?.result ? frame.result : { error: pageChanged };
+  }
+
+  async function inspect(query: string, selector?: string, signal?: AbortSignal, view: Exclude<PageView, 'images'> = 'read', selectors: string[] = []) {
     signal?.throwIfAborted();
     const document = current;
     if (!document) return { error: pageChanged };
@@ -224,7 +237,7 @@ export function createPageSession(initial: PageTarget | null, tabs?: ReturnType<
   }
 
   return {
-    target: () => current, inspect, verify, click, observedSelector, checkClick, tabCommand, upload,
+    target: () => current, inspect, inspectImages, verify, click, observedSelector, checkClick, tabCommand, upload,
     checkFields: ({ fields }: FillPageInput) => form({
       kind: 'check-fields', input: { fields: fields.map(({ ref, name }) => ({ ref, name })) },
     }),

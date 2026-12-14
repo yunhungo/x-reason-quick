@@ -8,11 +8,11 @@ import type { OpenAICompatibleProviderSettings } from '@ai-sdk/openai-compatible
 import type { OpenAIResponsesProviderOptions } from '@ai-sdk/openai';
 import type { AnthropicProviderOptions } from '@ai-sdk/anthropic';
 import { wrapLanguageModel } from 'ai';
-import type { LanguageModel } from 'ai';
+import type { LanguageModel, LanguageModelMiddleware } from 'ai';
 import { apiProviders } from '@/extension/api-providers.js';
 import { modelFetch } from './model-fetch';
 import type { Connection, ServiceTier, ThinkingLevel } from './config';
-import { claudeThinking, isDeepSeekModel, isOpenAIReasoningModel, isThinking, webSearchMode } from './provider-capabilities';
+import { claudeThinking, isDeepSeekModel, isOpenAIReasoningModel, isThinking, supportsScreenshotToolImages, webSearchMode } from './provider-capabilities';
 import { tokenCount } from './request-usage';
 import { chatCitations, deepSeekWebTools } from './search-compatibility';
 import { createDeepSeekFileCache, deepSeekFilesFetch } from './deepseek-files';
@@ -71,6 +71,33 @@ const convertUsage: NonNullable<OpenAICompatibleProviderSettings['convertUsage']
   };
 };
 
+// The compatible SDK stringifies tool content arrays. Supply DeepSeek's native
+// blocks through its per-result override before the SDK serializes any bytes.
+const screenshotBlocks: LanguageModelMiddleware = {
+  specificationVersion: 'v3',
+  async transformParams({ params }) {
+    const prompt = params.prompt.map((message) => {
+      if (message.role !== 'tool') return message;
+      const content = message.content.map((part) => {
+        if (part.type !== 'tool-result' || part.toolName !== 'capturePageScreenshot' || part.output.type !== 'content') return part;
+        const blocks = part.output.value.map((block) => {
+          if (block.type === 'image-data') {
+            return { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } };
+          }
+          if (block.type === 'text') return { type: 'text', text: block.text };
+          throw new Error('无法识别网页截图格式。');
+        });
+        return {
+          ...part, output: { type: 'text' as const, value: '' },
+          providerOptions: { ...part.providerOptions, openaiCompatible: { ...part.providerOptions?.openaiCompatible, content: blocks } },
+        };
+      });
+      return { ...message, content };
+    });
+    return { ...params, prompt };
+  },
+};
+
 function createCompatibleModel({ connection, effort, serviceTier, webSearch }: ModelOptions, config: ModelConfig) {
   const openAIChat = apiProviders[connection.provider].protocol === 'openai-chat';
   const usesOpenAIReasoning = openAIChat && isOpenAIReasoningModel(connection.model);
@@ -103,7 +130,10 @@ function createCompatibleModel({ connection, effort, serviceTier, webSearch }: M
       };
     },
   }).chatModel(connection.model);
-  return search ? wrapLanguageModel({ model, middleware: chatCitations }) : model;
+  const middleware: LanguageModelMiddleware[] = [];
+  if (supportsScreenshotToolImages(connection)) middleware.push(screenshotBlocks);
+  if (search) middleware.push(chatCitations);
+  return middleware.length ? wrapLanguageModel({ model, middleware }) : model;
 }
 
 // Messages usually requires a total including thinking. Prefer the service's

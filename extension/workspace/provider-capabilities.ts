@@ -39,7 +39,14 @@ export function supportsPageSelection(provider: ProviderId, effort: ThinkingLeve
   return !isThinking(effort) || providerCapabilities(provider).supportsToolsWhileThinking;
 }
 
+function isDeepSeekFlash(model: string) {
+  // DeepSeek routes both retired V4 Flash aliases to the current multimodal Flash.
+  const id = model.trim().split('/').at(-1) ?? '';
+  return /^deepseek-(?:flash|v4-flash(?:-vision-exp)?)(?::[\w.+-]+)?$/i.test(id);
+}
+
 export function supportsScreenshotToolImages({ provider, model }: Connection) {
+  if (['deepseek', 'custom', 'openai', 'anthropic'].includes(provider) && isDeepSeekFlash(model)) return true;
   const id = model.trim().toLowerCase().split('/').at(-1) ?? '';
   switch (apiProviders[provider].protocol) {
     case 'openai-responses':
@@ -56,8 +63,7 @@ export function supportsScreenshotToolImages({ provider, model }: Connection) {
 export function webSearchMode({ provider, model }: Connection) {
   if (provider === 'deepseek' || (provider === 'custom' && isDeepSeekModel(model))) {
     // The Chat Completions web tools are documented for Flash. V4 Pro uses other search protocols.
-    const id = model.trim().split('/').at(-1) ?? '';
-    return /^deepseek-(?:flash|v4-flash(?:-vision-exp)?)(?::[\w.+-]+)?$/i.test(id) ? 'deepseek' : false;
+    return isDeepSeekFlash(model) ? 'deepseek' : false;
   }
   return providerCapabilities(provider).webSearch;
 }

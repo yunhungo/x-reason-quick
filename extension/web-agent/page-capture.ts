@@ -5,26 +5,33 @@
  */
 import { injectionTarget, pageChanged, withinPageTime } from './page-target';
 import type { PageTarget } from './page-target';
+import type { PageImages } from './page-images';
 import { isSourceTabAccess } from '@/extension/source-tab-access.js';
 
 type Viewport = { width: number; height: number; scrollX: number; scrollY: number };
 type Bounds = { x: number; y: number; width: number; height: number };
 type Snapshot = { viewport: Viewport; bounds: Bounds };
+type Region = { ref?: string; selector?: string };
 export type ScreenshotAccessPrompt = { skip: () => void };
 export type ShowScreenshotAccess = (prompt: ScreenshotAccessPrompt | null) => void;
 type CaptureResult = { image: string; detail: string } | { error: string; needsAccess?: true };
 const screenshotPermission = '请在来源网页点击浏览器工具栏上的 DSQuick 图标，授予当前页截图权限。';
 
-function prepareCapture(url: string, captureId: string, selector?: string): Snapshot | { error: string } {
+function prepareCapture(url: string, captureId: string, { ref, selector }: Region): Snapshot | { error: string } {
   if (location.href !== url) return { error: '来源网页已变化。' };
-  const world = globalThis as typeof globalThis & { dsquickCaptures?: Map<string, CSSStyleSheet> };
+  const world = globalThis as typeof globalThis & { dsquickCaptures?: Map<string, CSSStyleSheet>; dsquickPageImages?: PageImages };
   const viewport = { width: innerWidth, height: innerHeight, scrollX, scrollY };
   let bounds: Bounds = { x: 0, y: 0, width: innerWidth, height: innerHeight };
-  if (selector) {
+  if (ref || selector) {
     try {
-      const matches = document.querySelectorAll(selector);
-      const node = matches.item(0);
-      if (matches.length !== 1 || !node || node.closest('[data-dsquick], [hidden], [inert]')) {
+      const image = ref ? world.dsquickPageImages?.get(ref) : undefined;
+      const matches = selector ? document.querySelectorAll(selector) : undefined;
+      const node = ref ? image?.element.deref() : matches?.length === 1 ? matches.item(0) : null;
+      if (ref && (image?.url !== url || !node?.isConnected || node.closest('[aria-hidden="true"],[contenteditable]') ||
+          !node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) {
+        return { error: '配图已变化，请用 view=images 重新定位。' };
+      }
+      if (!node || node.closest('[data-dsquick], [hidden], [inert]')) {
         return { error: '请选择一个可见元素进行截图。' };
       }
       const rect = node.getBoundingClientRect();
@@ -82,7 +89,7 @@ async function crop(image: string, { viewport, bounds }: Snapshot) {
   }
 }
 
-async function captureOnce(target: PageTarget, selector?: string, signal?: AbortSignal): Promise<CaptureResult> {
+async function captureOnce(target: PageTarget, region: Region, signal?: AbortSignal): Promise<CaptureResult> {
   const tab = await chrome.tabs.get(target.tabId).catch(() => null);
   if (!tab?.active || tab.url !== target.url) return { error: '请先回到来源标签页再截图。' };
   const id = crypto.randomUUID();
@@ -98,7 +105,7 @@ async function captureOnce(target: PageTarget, selector?: string, signal?: Abort
   try {
     const [frame] = await withinPageTime(chrome.scripting.executeScript({
       target: injection, world: 'ISOLATED', func: prepareCapture,
-      args: selector === undefined ? [target.url, id] : [target.url, id, selector],
+      args: [target.url, id, region],
     }), 1100, signal) ?? [];
     signal?.throwIfAborted();
     if (!frame?.result) return { error: pageChanged };
@@ -130,7 +137,8 @@ async function captureOnce(target: PageTarget, selector?: string, signal?: Abort
       viewport.scrollX !== snapshot.viewport.scrollX || viewport.scrollY !== snapshot.viewport.scrollY) {
     return { error: '截图时网页或可见区域已变化，请重新截图。' };
   }
-  return { image: await crop(image, snapshot), detail: selector ? '已截取元素的可见区域。' : '已截取当前网页的可见区域。' };
+  const detail = region.ref ? '已截取配图的可见区域。' : region.selector ? '已截取元素的可见区域。' : '已截取当前网页的可见区域。';
+  return { image: await crop(image, snapshot), detail };
 }
 
 function waitForScreenshotAccess(tabId: number, showPrompt: ShowScreenshotAccess, signal?: AbortSignal) {
@@ -160,15 +168,15 @@ function waitForScreenshotAccess(tabId: number, showPrompt: ShowScreenshotAccess
   });
 }
 
-export async function capturePageImage(target: PageTarget, selector?: string, signal?: AbortSignal,
+export async function capturePageImage(target: PageTarget, region: Region, signal?: AbortSignal,
   showPrompt?: ShowScreenshotAccess) {
   return navigator.locks.request('dsquick:visible-tab-capture:' + target.tabId, { signal }, async () => {
-    const result = await captureOnce(target, selector, signal);
+    const result = await captureOnce(target, region, signal);
     if (!showPrompt || !('needsAccess' in result) || !result.needsAccess) return result;
     const outcome = await waitForScreenshotAccess(target.tabId, showPrompt, signal);
     signal?.throwIfAborted();
     if (outcome === 'skipped') return { error: '已跳过本次截图。' };
     if (outcome === 'timeout') return { error: screenshotPermission };
-    return captureOnce(target, selector, signal);
+    return captureOnce(target, region, signal);
   });
 }

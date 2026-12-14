@@ -239,6 +239,51 @@ test('browser tools expand on demand, with stable order and separate site, editi
   assert.equal(pageClickInput.safeParse({ ref: 'e1', name: '下一页' }).success, false);
 });
 
+test('visual requests and rendered image observations expose capture without changing ordinary text reads', async () => {
+  for (const request of ['这个帖子的配图里写了什么？', '帮我读图', '这张图', '附图', 'Read the photo', 'OCR']) {
+    const capabilities = createPageCapabilities(request);
+    assert.ok(capabilities.active('read', false, false).includes('capturePageScreenshot'), request);
+    assert.deepEqual(capabilities.active('block', false, false), []);
+  }
+  const capabilities = createPageCapabilities('帖子讲了什么');
+  assert.deepEqual(capabilities.active('ask', false, false), ['inspectPage']);
+  const ref = 'i12345678.1';
+  const session = {
+    target: () => null,
+    async inspectImages(query, selector) {
+      assert.equal(query, '作者');
+      assert.equal(selector, 'article');
+      return { view: 'images', elements: [{ ref, post: '作者', width: 500, height: 320 }] };
+    },
+  };
+  const tools = createPageTools(null, null, true, { capabilities, session });
+  const images = await tools.inspectPage.execute({ view: 'images', query: '作者', selector: 'article' }, {});
+  assert.equal(images.elements[0].ref, ref);
+  assert.deepEqual(capabilities.active('read', false, false), ['inspectPage', 'capturePageScreenshot']);
+  const capture = tools.capturePageScreenshot;
+  assert.ok(capture.inputSchema.safeParse({ ref }).success);
+  assert.ok(!capture.inputSchema.safeParse({ ref: 'e12345678.1' }).success);
+  assert.match((await capture.execute({ ref, selector: 'body' }, {})).error, /只能选一种/);
+  assert.match((await capture.execute({ ref, fullPage: true }, {})).error, /只能选一种/);
+});
+
+test('empty img matches preserve JS semantics and direct the agent to rendered pictures', async () => {
+  const capabilities = createPageCapabilities('看一下当前帖子');
+  const session = {
+    target: () => null,
+    inspect: async () => ({ scope: 'local', elements: [], matches: [[]] }),
+  };
+  const { inspectPage } = createPageTools(null, null, true, { capabilities, session });
+  const select = (css) => inspectPage.execute({ script: `return page.select("${css}").map(i=>i.src)` }, {});
+  assert.deepEqual(await select('article h1'), { result: [] });
+  assert.deepEqual(capabilities.active('ask', false, false), ['inspectPage']);
+  const missing = await select('article img');
+  assert.deepEqual(missing.result, []);
+  assert.match(missing.hint, /view=images/);
+  assert.match((await inspectPage.execute({ selector: 'img' }, {})).hint, /view=images/);
+  assert.ok(capabilities.active('ask', false, false).includes('capturePageScreenshot'));
+});
+
 const evidenceOptions = { keepToolHistory: false, keepTurnReasoning: true, keepHostedResults: false, keepCurrentToolResults: true };
 const question = { role: 'user', content: '检查按钮' };
 const controls = [{ ref: 'e12345678.1', name: '展开', expanded: false }, { ref: 'e12345678.2', name: '登录' }];

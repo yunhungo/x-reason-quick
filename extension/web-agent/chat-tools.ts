@@ -20,6 +20,7 @@ import { parsePageScript } from './script-parser';
 import { scriptEffectReportSchema } from './script-protocol';
 import { interactiveTools } from './interactive-tools';
 import { createPageCapabilities, optionalTools, pageViews } from './page-capabilities';
+import type { PageView } from './page-capabilities';
 import type { InteractiveContext } from './interactive-tools';
 import { pagePermission, readSiteMode } from './site-policy';
 import { captureFullPage, precisionAvailable } from './precision-engine';
@@ -42,12 +43,40 @@ export type PageContext = InteractiveContext & {
   capabilities?: ReturnType<typeof createPageCapabilities>;
 };
 
+// A CSS query sees DOM matches, not the rendered pixels. Preserve its exact
+// result while pointing the next observation at CSS-backed pictures.
+function missedImage(css: string | undefined, count: number) {
+  return !count && /\b(?:img|picture|canvas)\b/i.test(css ?? '');
+}
+
 export function createPageTools(sourcePage: PageSource | null, target: PageTarget | null, imageToolOutput = false,
   context: PageContext = {},
   automaticScripts = false, showScreenshotAccess?: ShowScreenshotAccess) {
   const capabilities = context.capabilities ??= createPageCapabilities(context.task?.get().objective ?? '', false, Boolean(context.files?.length));
   const session = context.session ?? createPageSession(target, context.tabs);
   context.session = session;
+  async function inspect(view: PageView, query: string, selector?: string, script?: string, signal?: AbortSignal) {
+    if (view === 'images') {
+      if (script) return { error: '定位图片时请用 selector 或 query，不要传 script。' };
+      return session.inspectImages(query, selector, signal);
+    }
+    const program = script === undefined ? undefined : preparePageQuery(script);
+    if (program && 'error' in program) return program;
+    if (program?.selectors.length && (query.trim() || selector))
+      return { error: '使用 page.select 时请把选择器全部写在脚本内。' };
+    const snapshot = await session.inspect(query, selector, signal, view, program?.selectors);
+    if ('error' in snapshot) return snapshot;
+    const { scope: _scope, matches, ...page } = snapshot;
+    const result = !program ? snapshot : {
+      ...querySnapshot(program, page, matches), ...(snapshot.truncated && { truncated: true }),
+    };
+    if (missedImage(selector || query, snapshot.elements.length) ||
+        program?.selectors.some((css, i) => missedImage(css, matches?.[i]?.length ?? 0))) {
+      capabilities.observe('images');
+      return { ...result, hint: '有图片选择器未命中，可能有背景图。用 view=images 定位可见配图。' };
+    }
+    return result;
+  }
   const drafts = context.drafts ??= new Map();
   const source = () => {
     const address = session.target()?.url ?? sourcePage?.url;
@@ -121,28 +150,19 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
     inspectPage: tool({
       description: '定向读取当前页，可用 include 同时加载工具。',
       inputSchema: z.object({
-        view: pageViews.optional(),
+        view: pageViews.optional().describe('images 按可见面积列出配图（含背景图），可用 selector 限定容器、query 筛选帖文或图注。'),
         include: optionalTools.optional(),
         query: z.string().trim().max(200).optional().describe('关键词，空串概览。只加载 include 时省略。'),
         selector: z.string().trim().min(1).max(220).optional().describe('已知的 CSS 选择器，直接读取匹配元素。'),
         script: z.string().trim().min(1).max(queryLength).optional().describe(
-          '多处读取用只读 JS 一次汇总。例 return {titles:page.select("h2").map(x=>x.name),images:page.select("article img").map(x=>x.src)}。最多8组固定CSS，勿同时传query/selector。也可筛选page.elements。'),
+          '多处读取用只读 JS 一次汇总。例 return page.select("h2").map(x=>x.name)。最多8组固定CSS，勿同时传query/selector。也可筛选page.elements。'),
       }),
       execute: async ({ query, selector, view, include, script }, { abortSignal }) => {
         const document = session.target();
         if (document && await readSiteMode(document.url) === 'block') return { error: '本站的网页 Agent 已停用。' };
         const selected = capabilities.observe(view, include);
         if (include && query === undefined && !selector && !view && script === undefined) return { requested: include };
-        const program = script === undefined ? undefined : preparePageQuery(script);
-        if (program && 'error' in program) return program;
-        if (program?.selectors.length && (query?.trim() || selector))
-          return { error: '使用 page.select 时请把选择器全部写在脚本内。' };
-        const snapshot = await session.inspect(query ?? '', selector, abortSignal, selected, program?.selectors);
-        if ('error' in snapshot) return snapshot;
-        const { scope: _scope, matches, ...page } = snapshot;
-        const result = !program ? snapshot : {
-          ...querySnapshot(program, page, matches), ...(snapshot.truncated && { truncated: true }),
-        };
+        const result = await inspect(selected, query ?? '', selector, script, abortSignal);
         if (context.task && document && session.target() === document && !('error' in result)) {
           const goal = await context.task.observe((check) => session.verify(check, abortSignal), true);
           if (goal) return { ...result, ...goal };
@@ -152,21 +172,23 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
     }),
     ...interactiveTools(session, context),
     capturePageScreenshot: tool({
-      description: precisionAvailable()
-        ? '截取活动来源页的可见区域或单个元素。精确版也可用 fullPage 截取整页。'
-        : '截取活动来源标签页的可见区域。给出 CSS 选择器可截取单个元素的可见部分。',
+      description: (imageToolOutput ? '读取实际画面。' : '只能向用户展示截图，模型无法看图。') +
+        '用 ref 截配图或用唯一 CSS selector 截元素，仅截可见部分。省略则截当前视口。' +
+        (precisionAvailable() ? 'fullPage 截取整页。' : ''),
       inputSchema: z.object({
+        ref: z.string().regex(/^i[0-9a-f]{8}\.\d+$/).describe('最新 images 结果中的配图引用。').optional(),
         selector: z.string().trim().min(1).max(220).optional(),
         fullPage: z.boolean().optional(),
         showInReply: z.boolean().optional().describe('用户明确要求查看或接收截图时设为 true。Agent 自己检查网页时省略。'),
       }),
-      execute: async ({ selector, fullPage }, { abortSignal }) => {
+      execute: async ({ ref, selector, fullPage }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
+        if ((ref && selector) || (fullPage && (ref || selector))) return { error: 'ref、selector 和 fullPage 只能选一种。' };
         const document = session.target();
         if (document && await readSiteMode(document.url) === 'block') return { error: '本站的网页 Agent 已停用。' };
         if (fullPage) return document && precisionAvailable() ? captureFullPage(document, abortSignal)
           : { error: '全页截图需要安装独立的精确版。' };
-        return document ? capturePageImage(document, selector, abortSignal, showScreenshotAccess) : { error: pageChanged };
+        return document ? capturePageImage(document, { ref, selector }, abortSignal, showScreenshotAccess) : { error: pageChanged };
       },
       toModelOutput: ({ output }) => {
         if ('error' in output) return { type: 'text', value: output.error ?? pageChanged };

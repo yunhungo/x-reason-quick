@@ -58,15 +58,25 @@ test('a completed browser screenshot reaches the next model request as an image 
     body = JSON.parse(init.body);
     return Response.json({ error: { message: 'fixture request captured' } }, { status: 400 });
   });
-  for (const [provider, model] of [
-    ['openai', 'gpt-4o-mini'], ['anthropic', 'claude-sonnet-4-6'], ['google', 'gemini-3-pro-preview'], ['deepseek', 'deepseek-flash'],
+  for (const [provider, model, effort = 'off', webSearch = false] of [
+    ['openai', 'gpt-4o-mini'], ['anthropic', 'claude-sonnet-4-6'], ['google', 'gemini-3-pro-preview'],
+    ['anthropic', 'deepseek-flash', 'high', true], ['deepseek', 'deepseek-flash'],
+    ['custom', 'gateway/deepseek-flash', 'off', true], ['openai', 'deepseek-flash'],
+    ['deepseek', 'deepseek-v4-flash'], ['deepseek', 'deepseek-v4-flash-vision-exp'],
+    ['deepseek', 'deepseek-v4-pro'], ['custom', 'unknown'],
   ]) {
     body = undefined;
-    const agent = await createAgent({ ...openai, connection: { provider, model }, effort: 'off',
+    const agent = await createAgent({ ...openai, connection: { provider, model }, effort, webSearch,
       usePageSelection: false, useWebAgent: true }, 'fixture-key');
     const stream = await agent.stream({ messages: await convertToModelMessages(messages, { tools: agent.tools }), onError() {} });
     await stream.consumeStream();
     assert.ok(body, `${provider} did not make the subsequent request`);
+    if (model === 'deepseek-v4-pro' || model === 'unknown') {
+      assert.match(body.messages.find(({ role }) => role === 'tool').content, /当前模型接收的是截图状态/);
+      assert.ok(!JSON.stringify(body).includes(bytes));
+      continue;
+    }
+    assert.equal(JSON.stringify(body).split(bytes).length, 2, `${provider}/${model} should send the image exactly once`);
     if (provider === 'openai') {
       const result = body.input.find(({ type, call_id }) => type === 'function_call_output' && call_id === 'capture');
       assert.equal(result.output.find(({ type }) => type === 'input_image').image_url, image);
@@ -77,8 +87,10 @@ test('a completed browser screenshot reaches the next model request as an image 
       const result = body.contents.flatMap(({ parts }) => parts).find(({ functionResponse }) => functionResponse?.name === 'capturePageScreenshot');
       assert.deepEqual(result.functionResponse.parts[0].inlineData, { mimeType: 'image/jpeg', data: bytes });
     } else {
-      assert.match(body.messages.find(({ role }) => role === 'tool').content, /当前模型接收的是截图状态/);
-      assert.ok(!JSON.stringify(body).includes(bytes));
+      const result = body.messages.find(({ role, tool_call_id }) => role === 'tool' && tool_call_id === 'capture');
+      assert.ok(Array.isArray(result.content));
+      assert.match(result.content.find(({ type }) => type === 'text').text, /已截取网页/);
+      assert.deepEqual(result.content.find(({ type }) => type === 'image_url').image_url, { url: image });
     }
   }
 });
