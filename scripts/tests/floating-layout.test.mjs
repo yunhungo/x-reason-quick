@@ -362,6 +362,39 @@ test('the direct drag channel moves by transform, morphs a single preview, and r
   assert.deepEqual(state.box.getBoundingClientRect(), { left: 0, top: 0, width: 600, height: 400 });
 });
 
+test('the leading window edge snaps before the pointer and releases on reversal even after overshoot', async () => {
+  const state = layout({ saved: { version: 2, left: 300, top: 140, width: 500, height: 500 } });
+  await state.message('show-floating');
+  const drag = (dx, dy, phase = 'move') => state.message('floating-drag', { phase, dx, dy });
+  await state.message('floating-drag', { phase: 'start', panelX: 245, panelY: 19 });
+  await drag(-295, 0);
+  assert.equal(state.preview.dataset.zone, undefined);
+  await drag(-300, 0);
+  assert.equal(state.preview.dataset.zone, 'left-third');
+  await drag(-355, 0);
+  await drag(-352, 0);
+  assert.equal(state.preview.dataset.zone, 'left-third');
+  await drag(-345, 0);
+  assert.equal(state.preview.dataset.zone, undefined);
+  await drag(401, 0);
+  assert.equal(state.preview.dataset.zone, 'right-third');
+  await drag(401, 0, 'end');
+  assert.equal(state.storage.floatingLayoutState.preset.id, 'right-third');
+});
+
+test('pushing a window already against an edge snaps, but parallel movement does not', () => {
+  const viewport = { left: 50, top: 30, width: 1200, height: 800 };
+  const start = { left: 50, top: 30, width: 440, height: 800 };
+  const tracker = windowLayout.createWindowSnapTracker(viewport, start, { x: 210, y: 19 });
+  assert.equal(tracker(0, 0), null);
+  assert.equal(tracker(-4, 0)?.id, 'left-third');
+  assert.equal(tracker(8, 0), null);
+  const corner = windowLayout.createWindowSnapTracker(viewport, { ...start, top: 130, height: 500 }, { x: 200, y: 20 });
+  assert.equal(corner(0, 22), null);
+  assert.equal(corner(-6, 201)?.id, 'snap-bottom-left-compact');
+  assert.equal(corner(-7, -102)?.id, 'snap-top-left-third');
+});
+
 test('cancel, Escape and pagehide clear the preview and persist the drop without replacing the last snap', async () => {
   for (const cancel of ['cancel', 'keydown', 'pagehide']) {
     const state = layout({ saved: { version: 2, left: 300, top: 100, width: 500, height: 500 } });

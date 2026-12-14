@@ -107,6 +107,52 @@ export function detectEdgeSnapZone(workArea, pointer, currentZoneId) {
   return hitSnapZone(x, y, width, height, currentZoneId ? 38 : 24);
 }
 
+// Track pressure independently on each axis. A stationary edge (e.g. a full-height
+// window moving sideways) must not claim a corner. A small reversal cancels even
+// when the raw drag position is already far beyond the viewport.
+function dragAxis(start, extent, available) {
+  let previous = 0;
+  let edge = 0;
+  let peak = 0;
+  return (delta) => {
+    const movement = delta - previous;
+    previous = delta;
+    if (!movement) return edge;
+    const direction = Math.sign(movement);
+    const distance = direction < 0 ? start + delta : available - extent - start - delta;
+    if (distance <= 0 && (edge === direction || Math.abs(movement) >= 2 || direction * delta >= 3)) {
+      peak = delta;
+      edge = direction;
+    } else if (edge && (peak - delta) * edge >= 8) edge = 0;
+    return edge;
+  };
+}
+
+export function createWindowSnapTracker(viewport, rect, grip) {
+  const { width, height } = viewport;
+  const x = rect.left - viewport.left;
+  const y = rect.top - viewport.top;
+  const horizontal = dragAxis(x, rect.width, width);
+  const vertical = dragAxis(y, rect.height, height);
+  return (dx, dy) => {
+    const side = horizontal(dx);
+    const end = vertical(dy);
+    if (!side && !end) return null;
+    // If the pointer has also reached an active edge, keep the precise corner targets.
+    const px = x + dx + grip.x;
+    const py = y + dy + grip.y;
+    if ((side < 0 && px <= 24 || side > 0 && px >= width - 24) && py >= 0 && py <= height)
+      return hitSnapZone(side < 0 ? 0 : width, py, width, height, 24);
+    const centerX = clamp(x + dx + rect.width / 2, 0, width);
+    const centerY = clamp(y + dy + rect.height / 2, 0, height);
+    // Ignore incidental vertical jitter when dragging a tall panel along an edge.
+    if (side && (rect.height >= height * .9 && Math.abs(dx) > Math.abs(dy) || !end))
+      return hitSnapZone(side < 0 ? 0 : width, centerY, width, height, 24);
+    const targetX = side ? (side < 0 ? 0 : width) : centerX;
+    return hitSnapZone(targetX, end < 0 ? 0 : height, width, height, 24);
+  };
+}
+
 export function resizeFloatingRect(start, viewport, direction, dx, dy, { minWidth, minHeight }) {
   let { left, top } = start;
   let right = left + start.width;

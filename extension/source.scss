@@ -62,7 +62,9 @@
   transition: left $layout-motion, top $layout-motion, width $layout-motion, height $layout-motion;
 }
 .floating[data-dragging='true'] { will-change: transform; }
-.floating[data-interacting='true'] > iframe { pointer-events: none; }
+// The toolbar inside the iframe owns pointer capture during a move. Only
+// resizing uses the handles in the host document.
+.floating[data-interacting='true']:not([data-dragging]) > iframe { pointer-events: none; }
 .floating[hidden] { display: none; }
 .floating > iframe {
   position: relative;
@@ -109,7 +111,7 @@
   --snap-easing: cubic-bezier(0.2, 0.9, 0.2, 1);
   --snap-appearance: 180ms var(--snap-easing);
   --snap-morph: 200ms var(--snap-easing);
-  --snap-fill: #e5f0ff52;
+  --snap-fill: #4584ed18;
   --snap-border: #4e86ebd9;
   --snap-glow: #2173f04d;
   --snap-highlight: #ffffffba;
@@ -117,7 +119,8 @@
   --snap-pill: #f3f8ffda;
   all: initial;
   position: fixed;
-  z-index: 2147483645;
+  // At first contact the window itself may cover the entire target.
+  z-index: 2147483647;
   box-sizing: border-box;
   display: grid;
   place-items: center;
@@ -127,7 +130,6 @@
   border: 1.5px solid var(--snap-border);
   border-radius: 16px;
   background: var(--snap-fill);
-  backdrop-filter: blur(18px) saturate(150%);
   box-shadow: 0 10px 32px #0003, 0 0 18px var(--snap-glow), inset 0 1px 0 var(--snap-highlight);
   visibility: hidden;
   opacity: 0;
@@ -157,7 +159,7 @@
 }
 @media (prefers-color-scheme: dark) {
   .snap-preview {
-    --snap-fill: #25385864;
+    --snap-fill: #669aff24;
     --snap-border: #8dbbffde;
     --snap-glow: #6fa7ff50;
     --snap-highlight: #d4e7ff4d;

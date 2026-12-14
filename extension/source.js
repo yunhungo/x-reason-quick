@@ -4,7 +4,7 @@
  * @author yunhungo
  */
 import {
-  detectEdgeSnapZone,
+  createWindowSnapTracker,
   normalizeLayoutConfig,
   normalizeLayoutPreset,
   normalizeLayoutRect,
@@ -239,10 +239,7 @@ import sourceStyles from './source.scss?inline';
     const { rect, viewport } = drag;
     drag.drop = { ...rect, left: rect.left + dx, top: rect.top + dy };
     box.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
-    const zone = detectEdgeSnapZone(viewport, {
-      x: rect.left + dx + drag.panelX,
-      y: rect.top + dy + drag.panelY,
-    }, drag.zone?.id);
+    const zone = drag.snap(dx, dy);
     if (drag.zone === zone) return;
     preview.dataset.morphing = String(Boolean(drag.zone && zone));
     drag.zone = zone;
@@ -280,7 +277,8 @@ import sourceStyles from './source.scss?inline';
       if (box.hidden || selecting || resize || drag || !Number.isFinite(panelX) || !Number.isFinite(panelY)) return;
       const start = beginInteraction();
       if (!start) return;
-      drag = { ...start, panelX: panelX + box.clientLeft, panelY: panelY + box.clientTop, zone: null };
+      const grip = { x: panelX + box.clientLeft, y: panelY + box.clientTop };
+      drag = { ...start, snap: createWindowSnapTracker(start.viewport, start.rect, grip), zone: null };
       box.dataset.dragging = 'true';
     } else if (drag) {
       if ((phase === 'move' || phase === 'end') && Number.isFinite(dx) && Number.isFinite(dy)) updateDrag(dx, dy);
