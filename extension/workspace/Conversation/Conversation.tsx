@@ -3,7 +3,7 @@
  * @description 将现有 AI SDK 会话接入 assistant-ui 运行时和本地历史
  * @author yunhungo
  */
-import { chatStore } from '@/extension/chat-host.js';
+import { isStorageQuotaError } from '@/extension/chat-host.js';
 import { AssistantRuntimeProvider, useExternalStoreRuntime, CompositeAttachmentAdapter, SimpleImageAttachmentAdapter, SimpleTextAttachmentAdapter } from '@assistant-ui/react';
 import { useChat } from '@ai-sdk/react';
 import { isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai';
@@ -90,16 +90,7 @@ const images = new SimpleImageAttachmentAdapter();
 images.accept = 'image/png,image/jpeg,image/webp,image/gif';
 const documents = new SimpleTextAttachmentAdapter();
 documents.accept += ',.txt,.md,.csv,.json,.log';
-class LocalAttachments extends CompositeAttachmentAdapter {
-  override add({ file }: { file: File }) {
-    const serializedBytes = file.type.startsWith('image/') ? Math.ceil(file.size / 3) * 4 : file.size;
-    if (serializedBytes >= chatStore().QUOTA_BYTES) {
-      throw new Error('文件过大，超过本机聊天存储上限。请拆分文件再添加。');
-    }
-    return super.add({ file });
-  }
-}
-const attachments = new LocalAttachments([images, documents]);
+const attachments = new CompositeAttachmentAdapter([images, documents]);
 
 export default function Conversation({ id, entry, connection, preferred, profile, connected, source, pageBound, toolbarActions, history, historyError,
   initialDraft, onDraftChange, onModelChange, onOpenSettings, onNew, onSelect, onDelete }: Props) {
@@ -208,7 +199,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
       return true;
     } catch (error) {
       setSaveError(error instanceof Error && error.message === '当前会话已在另一个工作台更新。'
-        ? error.message : /quota/i.test(String(error)) ? '本机聊天存储空间不足。请移除大附件或清理旧会话后重试。' : '未能保存这次对话。');
+        ? error.message : isStorageQuotaError(error) ? '本机存储不足，对话未保存。请先备份当前内容。' : '未能保存这次对话。');
       return false;
     }
   }, [connection, effort, id, profile.id, serviceTier]);

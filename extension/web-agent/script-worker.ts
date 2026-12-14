@@ -3,6 +3,7 @@
  * @description 串行维护本机脚本库并同步当前网页与获准自动运行的页面
  * @author yunhungo
  */
+import { isStorageQuotaError } from '@/extension/chat-host.js';
 import { hostPermission, matchesPage, pageURL, scriptLimit, scriptStorageKey } from './script-contract';
 import type { SavedScript, ScriptDraft } from './script-contract';
 import { readScriptLibrary } from './script-library';
@@ -113,6 +114,7 @@ async function manage(target: PageTarget, command: ScriptCommand): Promise<Scrip
 }
 
 function errorReply(error: unknown): ScriptReply {
+  if (isStorageQuotaError(error)) return { ok: false, error: '本机存储不足，脚本更改未保存。请先复制代码。' };
   return { ok: false, error: error instanceof Error ? error.message : '网页脚本操作失败。' };
 }
 

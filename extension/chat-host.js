@@ -8,8 +8,7 @@
 /** @typedef {{
  *   get: (keys: string | string[] | null) => Promise<Record<string, any>>,
  *   set: (items: Record<string, unknown>) => Promise<void>,
- *   remove: (key: string) => Promise<void>,
- *   QUOTA_BYTES: number
+ *   remove: (key: string) => Promise<void>
  * }} ChatStore */
 /** @typedef {{
  *   storage: ChatStore,
@@ -31,6 +30,11 @@ export function nativeHistoryModifiers() {
 
 export function chatStore() {
   return desktop?.storage ?? chrome.storage.local;
+}
+
+/** @param {unknown} error */
+export function isStorageQuotaError(error) {
+  return error instanceof Error && (error.name === 'QuotaExceededError' || /kQuotaBytes|quota (?:has been )?exceeded/i.test(error.message));
 }
 
 /** @param {ChangeListener} listener */

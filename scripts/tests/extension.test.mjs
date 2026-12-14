@@ -6,6 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import { isStorageQuotaError } from '../../extension/chat-host.js';
 import vm from 'node:vm';
 import * as windowLayout from '../../shared/window-layout.js';
 const panelOpening = await import('../../extension/panel-opening.js');
@@ -1260,6 +1261,16 @@ test('browser property ordering does not cause rules to be repeatedly replaced',
     context.calls.filter((call) => call[0] === 'rules').length,
     before,
   );
+});
+
+test('local conversations and scripts can grow past the default shared Chrome quota', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.permissions.includes('storage'));
+  assert.ok(manifest.permissions.includes('unlimitedStorage'));
+  assert.equal(isStorageQuotaError(new Error('Resource::kQuotaBytes quota exceeded')), true);
+  assert.equal(isStorageQuotaError(new DOMException('Storage failure', 'QuotaExceededError')), true);
+  assert.equal(isStorageQuotaError(new Error('当前会话已在另一个工作台更新。')), false);
+  assert.equal(isStorageQuotaError(new Error('insufficient_quota')), false);
 });
 
 test('manifest exposes invocation, service switching and both capture commands', async () => {

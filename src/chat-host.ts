@@ -25,8 +25,6 @@ function publish(changes: Record<string, StorageChange>) {
 
 useDesktopHost({
   storage: {
-    // IndexedDB enforces the WebView's disk quota at transaction commit.
-    QUOTA_BYTES: Infinity,
     async get(keys) {
       if (keys === null) return Object.fromEntries(await entries(store));
       const names = typeof keys === 'string' ? [keys] : keys;
