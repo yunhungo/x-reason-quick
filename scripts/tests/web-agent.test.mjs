@@ -26,6 +26,7 @@ const { AgentMenu } = await server.ssrLoadModule('/extension/workspace/AgentMenu
 const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/script-parser.ts');
 const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
 const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
+const { modelWindow, compactContext } = await server.ssrLoadModule('/extension/workspace/context-budget.ts');
 const { querySnapshot } = await server.ssrLoadModule('/extension/web-agent/page-query.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
@@ -663,6 +664,36 @@ test('site policy permits only low risk automation, rechecks mode and enforces p
   session.checkClick = async () => 'confirm';
   assert.equal((await tools.submitPageForm.execute(input, options)).status, 'needs-user');
   assert.deepEqual(sent, ['auto']);
+});
+
+test('compact requests start exactly at 90%, retaining the current tool exchange and the user-visible history', () => {
+  const budget = { limit: 10000, fallback: false };
+  const original = [
+    { role: 'system', content: 'policy' },
+    { role: 'user', content: 'first objective' },
+    { role: 'assistant', content: 'x'.repeat(12000) + 'final decision' },
+    { role: 'user', content: 'current objective' },
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId: 'call', toolName: 'inspectPage', input: {} }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolCallId: 'call', toolName: 'inspectPage', output: { type: 'text', value: 'target' } }] },
+  ];
+  const snapshot = JSON.stringify(original);
+  const size = compactContext(original, budget, { overhead: 0 }).used;
+  const early = compactContext(original, budget, { overhead: 8990 - size });
+  assert.equal(early.used, 8990);
+  assert.equal(early.messages, original);
+  const at = compactContext(original, budget, { overhead: 9000 - size });
+  assert.equal(at.folded, 1);
+  assert.deepEqual(at.messages.slice(-3), original.slice(-3));
+  assert.equal(at.messages[0], original[0]);
+  assert(JSON.stringify(at.messages).includes('first objective'));
+  assert(JSON.stringify(at.messages).includes('final decision'));
+  assert.equal(JSON.stringify(original), snapshot);
+  const next = compactContext(original, budget, { overhead: 0, folded: at.folded });
+  assert.deepEqual(next.messages, at.messages);
+  assert.equal(compactContext(original, budget, { overhead: 0, previousTokens: 9000 }).folded, 1);
+  assert.throws(() => compactContext(original.slice(-3), budget, { overhead: 10000 }), /上下文/);
+  assert.equal(modelWindow('m', [{ id: 'm', contextWindow: 48000 }]).limit, 48000);
+  assert.equal(modelWindow('unknown').fallback, true);
 });
 
 test('local JS projects only requested fields, bounds work, and has no host or DOM access', () => {

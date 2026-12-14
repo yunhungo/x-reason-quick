@@ -16,3 +16,28 @@
   .session-usage-models dt { overflow-wrap: anywhere; }
   .session-usage-configure { margin-block-start: 5px; }
 }
+
+.context-gauge {
+  inline-size: 19px;
+  block-size: 19px;
+  overflow: visible;
+  path:nth-child(2) { stroke: var(--accent-text); }
+  path:nth-child(3) { transform-origin: 12px 13px; }
+  &[data-pressure='medium'] path { stroke: #ca8412; }
+  &[data-pressure='high'] path { stroke: var(--error); }
+  @media (prefers-reduced-motion: no-preference) {
+    path { transition: transform .24s ease, stroke-dasharray .24s ease; }
+  }
+}
+.session-usage-card {
+  h3 { display: flex; justify-content: space-between; }
+  h3 span { color: var(--accent-text); font-variant-numeric: tabular-nums; }
+  .context-progress {
+    margin-block: 7px;
+    block-size: 4px;
+    background: var(--line);
+    border-radius: 4px;
+    overflow: hidden;
+    i { display: block; block-size: 100%; background: var(--accent); }
+  }
+}

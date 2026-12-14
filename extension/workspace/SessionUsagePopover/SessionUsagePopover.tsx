@@ -1,12 +1,13 @@
 /**
  * @created 2026-12-07
- * @description 在输入工具栏以纯图标显示会话累计用量与人民币资费详情
+ * @description 在输入工具栏显示上下文进度、累计用量与资费详情
  * @author yunhungo
  */
 import { Fragment, memo, useState } from 'react';
 import { formatAmount } from '@/extension/workspace/pricing';
 import type { SessionUsage } from '@/extension/workspace/session-usage';
-import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
+import { compressionThreshold } from '@/extension/workspace/context-budget';
+import type { ContextUsage } from '@/extension/workspace/context-budget';
 import { WorkspacePopover } from '@/extension/workspace/WorkspacePopover/WorkspacePopover';
 import './SessionUsagePopover.scss';
 
@@ -20,9 +21,9 @@ const tokenRows = [
 ] as const;
 const feeRows = [['inputCost', '输入费'], ['cacheCost', '缓存费'], ['outputCost', '输出费']] as const;
 
-type Props = { usage: SessionUsage; onOpenSettings: () => void };
+type Props = { context: ContextUsage; usage: SessionUsage; onOpenSettings: () => void };
 
-export const SessionUsagePopover = memo(function SessionUsagePopover({ usage, onOpenSettings }: Props) {
+export const SessionUsagePopover = memo(function SessionUsagePopover({ usage, context, onOpenSettings }: Props) {
   const [open, setOpen] = useState(false);
   const { cost, models, replyCount, trackedCount, missingUsageCount, unpricedCount, totalDurationMs, cacheHitRate } = usage;
   const fullSummary = cost
@@ -33,11 +34,27 @@ export const SessionUsagePopover = memo(function SessionUsagePopover({ usage, on
       return value === undefined ? [] : [`${label} ${number.format(value)}`];
     }).join(' · ') + ' Token' : '暂无 Token 用量';
 
-  const title = `会话消耗 · ${fullSummary}`;
+  const ratio = Math.min(1, context.used / context.limit);
+  const progress = ratio > 0 && ratio < .001 ? '<0.1%' : percent.format(ratio);
+  const title = `上下文${context.estimated ? '约' : ''} ${progress}${context.fallback ? '（本地预算）' : ''} · 会话消耗 ${fullSummary}`;
   return <WorkspacePopover open={open} onOpenChange={setOpen} className='message-usage-card session-usage-card' label='会话消耗'
     align='center' trigger={{ className: 'session-usage-trigger icon-control quiet-control', 'aria-label': title,
-      title, children: <WorkspaceIcon name='usage' /> }}>
-    <h3>会话消耗</h3>
+      title, children: <svg className='context-gauge' viewBox='0 0 24 24' aria-hidden='true'
+        data-pressure={ratio >= compressionThreshold ? 'high' : ratio >= .65 ? 'medium' : undefined}
+        fill='none' stroke='currentColor' strokeWidth='2.3' strokeLinecap='round'>
+        <path d='M4.2 18.5a9.5 9.5 0 1 1 15.6 0' opacity='.32' />
+        <path d='M4.2 18.5a9.5 9.5 0 1 1 15.6 0' pathLength='100' strokeDasharray={ratio * 100 + ' 100'} />
+        <path d='M12 13l0-6' style={{ transform: `rotate(${ratio * 250 - 125}deg)` }} />
+        <circle cx='12' cy='13' r='1.65' fill='currentColor' stroke='none' />
+      </svg> }}>
+    <h3>上下文 <span>{progress}</span></h3>
+    <div className='context-progress'><i style={{ width: `${ratio * 100}%` }} /></div>
+    <p className='usage-note session-usage-overview'>
+      {context.estimated && context.used ? '约 ' : ''}{number.format(context.used)} / {number.format(context.limit)} Token
+      {context.fallback && ' · 本地预算'}
+      {context.folded > 0 && ` · 已压缩 ${context.folded} 轮`}
+    </p>
+    <h4>会话消耗</h4>
     <p className='usage-note session-usage-overview'>
       {number.format(replyCount)} 条回复
       {missingUsageCount > 0 && ` · ${number.format(missingUsageCount)} 条缺少用量`}

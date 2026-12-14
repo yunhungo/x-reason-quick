@@ -7,13 +7,14 @@ import { DirectChatTransport } from 'ai';
 import type { ChatTransport } from 'ai';
 import { loadApiConnection } from '@/extension/api-keys.js';
 import { contextMessages, lastUserIndex } from './request-context';
+import type { ContextUsage } from './context-budget';
 import { requestError } from './request-error';
 import { requestUsage, sumUsage, tokenCount, usageFields } from './request-usage';
 import type { UsageField } from './request-usage';
 import { supportsPageSelection, webSearchMode } from './provider-capabilities';
 import { createAgent } from './tool-loop-agent';
 import type { RequestOptions, WorkspaceMessage } from './tool-loop-agent';
-import { createStreamSpeed } from './stream-speed';
+import { createStreamSpeed, estimateStreamTokens } from './stream-speed';
 import { createSearchActivity, SearchActivityBatch, searchActivityUpdate, searchURLSchema } from './search-activity';
 import { responsesSearchStart } from './search-compatibility';
 import { createDeepSeekFileCache } from './deepseek-files';
@@ -178,8 +179,21 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
         const messages = transportMessages(messageOptions.messages, { ...options, browserContext: browser }, webSearch).map((message): WorkspaceMessage =>
           message.role === 'user' && message.id === guidance?.id
             ? { ...message, parts: [...message.parts, { type: 'text', text: guidance.text }] } : message);
+        const last = contextMessages(messageOptions.messages).slice().reverse().find((message) =>
+          message.role === 'assistant' && message.metadata?.model === options.connection.model &&
+          message.metadata.provider === options.connection.provider && message.metadata.contextFolded !== undefined);
+        let context: ContextUsage | undefined;
+        let generated = 0;
+        let publishedAt = 0;
+        function onContext(usage: ContextUsage) {
+          context = usage;
+          generated = 0;
+          publishedAt = Date.now();
+          options.onContext?.(usage);
+        }
         const stream = await new DirectChatTransport({
-          agent: await createAgent({ ...options, webSearch, deepSeekFileCache, browserContext: browser }, connection.apiKey, () => {
+          agent: await createAgent({ ...options, webSearch, deepSeekFileCache, browserContext: browser,
+            folded: last?.metadata?.contextFolded, previousTokens: last?.metadata?.contextTokens, onContext }, connection.apiKey, () => {
             unavailable = true;
             rejected = { scope, until: Date.now() + 5 * 60_000 };
           }),
@@ -204,7 +218,14 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
               }
               return { ...reset, createdAt: startedAt, model, provider, effort: options.effort };
             }
-            if (part.type === 'text-delta' || part.type === 'reasoning-delta') speedRun?.delta(part.text);
+            if (part.type === 'text-delta' || part.type === 'reasoning-delta') {
+              speedRun?.delta(part.text);
+              generated += estimateStreamTokens(part.text);
+              if (context && Date.now() - publishedAt >= 350) {
+                publishedAt = Date.now();
+                options.onContext?.({ ...context, used: context.used + Math.ceil(generated) });
+              }
+            }
             if (part.type === 'abort' || part.type === 'error') {
               finishSpeed();
               activity.finish();
@@ -227,7 +248,12 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
             }
             if (part.type === 'finish-step') {
               activity.finish();
-              segment = sumUsage(segment, requestUsage(part.usage, options.connection.provider));
+              const step = requestUsage(part.usage, options.connection.provider);
+              segment = sumUsage(segment, step);
+              // Only the last model request occupies this window. Billing separately sums all tool steps.
+              if (context) onContext({ ...context, used: step.totalTokens ??
+                (step.inputTokens ?? context.used) + (step.outputTokens ?? Math.ceil(generated)),
+                estimated: step.totalTokens === undefined && (step.inputTokens === undefined || step.outputTokens === undefined) });
               const search = part.providerMetadata?.dsquick;
               if (webSearch && !unavailable && search?.searchRequested === true) {
                 const count = tokenCount(search.searchCalls);
@@ -240,7 +266,8 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
               activity.finish();
               const usage = segment ?? requestUsage(part.totalUsage, options.connection.provider);
               const tokens = sumUsage(prior, usage);
-              return { ...tokens, ...activityMetadata(), ...finishSpeed(usage.outputTokens),
+              return { ...tokens, ...(context && { contextTokens: context.used, contextFolded: context.folded,
+                contextEstimated: context.estimated }), ...activityMetadata(), ...finishSpeed(usage.outputTokens),
                 durationMs: (prior?.durationMs ?? 0) + Math.max(0, Date.now() - startedAt) };
             }
             if (unavailable && part.type === 'start-step') return { searchUnavailable: true as const };

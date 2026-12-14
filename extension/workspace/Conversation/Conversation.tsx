@@ -40,6 +40,8 @@ import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon
 import { WorkspacePopover } from '@/extension/workspace/WorkspacePopover/WorkspacePopover';
 import type { ModelPricing } from '@/extension/workspace/pricing';
 import { createTranscript, outgoingParts, proposedPageScripts, retryQuestionMessages, toThreadMessage, transcript } from '@/extension/workspace/chat-transcript';
+import { modelWindow } from '@/extension/workspace/context-budget';
+import type { ContextUsage } from '@/extension/workspace/context-budget';
 import { lastUserIndex } from '@/extension/workspace/request-context';
 import { appendQuote, maxQuotes } from '@/extension/workspace/quote-reply';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
@@ -165,9 +167,13 @@ export default function Conversation({ id, entry, connection, preferred, profile
     if (!source) return;
     await setSiteMode(new URL(source.url).origin, mode);
   }, [source]);
+  const contextWindow = useMemo(() => modelWindow(connection.model, profile.catalog), [connection.model, profile.catalog]);
+  const [meter, setMeter] = useState<{ model: string; usage: ContextUsage }>();
+  const onContext = useCallback((usage: ContextUsage) => setMeter({ model: connection.model, usage }), [connection.model]);
   const currentRequest = useMemo(() => ({
+    contextWindow, onContext,
     connection, source, effort, serviceTier, webSearch, useWebAgent, usePageSelection: false, keyId: profile.id, baseURL: profile.baseURL,
-  }), [connection, source, effort, serviceTier, webSearch, useWebAgent, profile.id, profile.baseURL]);
+  }), [connection, source, effort, serviceTier, webSearch, useWebAgent, profile.id, profile.baseURL, contextWindow, onContext]);
   const request = useRef(currentRequest);
   useLayoutEffect(() => { request.current = currentRequest; }, [currentRequest]);
   const [{ transport, speed }] = useState(() => {
@@ -270,6 +276,11 @@ export default function Conversation({ id, entry, connection, preferred, profile
     setNavigation({ history, onNew, onSelect, onDelete });
   }
   const latest = chat.messages.at(-1);
+  const lastUsage = latest?.role === 'assistant' && latest.metadata?.model === connection.model &&
+    latest.metadata.provider === connection.provider ? latest.metadata : undefined;
+  const contextUsage = meter?.model === connection.model && (running || latest?.role === 'assistant' && !lastUsage?.contextTokens)
+    ? meter.usage : { ...contextWindow, used: lastUsage?.contextTokens ?? lastUsage?.totalTokens ?? 0,
+      estimated: lastUsage?.contextEstimated ?? true, folded: lastUsage?.contextFolded ?? 0 };
   const pendingActions = useMemo(() => pendingScriptActions(latest), [latest]);
   const receiving = latest?.role === 'assistant' && (hasSearchActivity(latest.metadata) || hasBrowserReceipt(latest.parts) ||
     latest.parts.some((part) => (part.type === 'text' || part.type === 'reasoning') && part.text.trim()));
@@ -505,7 +516,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
             locked={locked} running={running} onSettings={onOpenSettings}
             initialDraft={restoredDraft} onDraftChange={onDraftChange} quotes={quotes} onRemoveQuote={removeQuote} inputRef={composerInput}
             onJumpQuote={jumpToQuote} scriptReference={attachedScript} onRemoveScriptReference={removeScriptReference}
-            onModelChange={onModelChange} onEffortChange={setEffort} sessionUsage={sessionUsage} speed={speed} />
+            onModelChange={onModelChange} onEffortChange={setEffort} sessionUsage={sessionUsage} contextUsage={contextUsage} speed={speed} />
       }>
             {!recovery && latest?.role === 'assistant' && (incomplete === 'length' || incomplete === 'stopped') && !errorText && !running && <button type='button'
               className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void sendQuestion([{ type: 'text', text: '继续回答' }])}>继续回答</button>}

@@ -29,9 +29,10 @@ export function prepareAgentMessages(messages: ModelMessage[], options: {
   keepTurnReasoning: boolean;
   keepHostedResults: boolean;
   keepCurrentToolResults?: boolean;
+  evidenceLimit?: number;
 }) {
   const start = lastUserIndex(messages);
-  const evidence = options.keepCurrentToolResults && start >= 0 ? pageEvidence(messages.slice(start + 1)) : undefined;
+  const evidence = options.keepCurrentToolResults && start >= 0 ? pageEvidence(messages.slice(start + 1), options.evidenceLimit) : undefined;
   return messages.flatMap((message, index): ModelMessage[] => {
     const currentTurn = start >= 0 && index > start;
     const keepTools = options.keepToolHistory || (currentTurn && (options.keepHostedResults || options.keepCurrentToolResults));

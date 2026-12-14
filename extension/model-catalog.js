@@ -8,7 +8,7 @@ import { apiProviders, presetModels } from './api-providers.js';
 export const modelIdPattern = /^[\w./:@+-]{1,200}$/;
 const effortLevels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** @typedef {{id: string, label: string, levels: string[], levelsExplicitlyEmpty?: true}} DiscoveredModel */
+/** @typedef {{id: string, label: string, levels: string[], levelsExplicitlyEmpty?: true, contextWindow?: number}} DiscoveredModel */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
@@ -40,7 +40,11 @@ export function readModelCatalog(value) {
     /** @type {unknown[]} */
     const levels = Array.isArray(supported) ? supported : [];
     const validLevels = levels.filter((level) => typeof level === 'string' && effortLevels.includes(level));
+    const window = item.context_length ?? item.context_window ?? item.max_input_tokens ?? item.inputTokenLimit;
+    const contextWindow = typeof window === 'number' && Number.isSafeInteger(window) && window >= 2048 && window <= 100000000
+      ? window : undefined;
     models.set(item.id, { id: item.id, label: label || item.id, levels: [...new Set(validLevels)],
+      ...(contextWindow && { contextWindow }),
       ...(Array.isArray(supported) && supported.length === 0 && { levelsExplicitlyEmpty: true }) });
     if (models.size >= 500) break;
   }
@@ -76,7 +80,7 @@ export const modelListProtocols = {
       const models = payload.models;
       const data = models.flatMap((model) => isRecord(model) && typeof model.name === 'string' &&
         Array.isArray(model.supportedGenerationMethods) && model.supportedGenerationMethods.includes('generateContent')
-        ? [{ id: model.name.replace(/^models\//, ''), name: model.displayName }] : []);
+        ? [{ id: model.name.replace(/^models\//, ''), name: model.displayName, inputTokenLimit: model.inputTokenLimit }] : []);
       return { entries: readModelCatalog({ data }), cursor: typeof payload.nextPageToken === 'string' ? payload.nextPageToken : '' };
     },
   },

@@ -14,6 +14,8 @@ import { readSelection } from './page-source';
 import type { PageSource } from './page-source';
 import type { HistoryMessage } from './conversation-history';
 import { rejectsSearch } from './search-compatibility';
+import { compactContext, modelWindow } from './context-budget';
+import type { WindowSize, ContextUsage } from './context-budget';
 import { prepareAgentMessages } from './request-context';
 import { createPageTools } from '@/extension/web-agent/chat-tools';
 import type { PageContext } from '@/extension/web-agent/chat-tools';
@@ -31,6 +33,10 @@ export type RequestOptions = ModelOptions & {
   showScreenshotAccess?: ShowScreenshotAccess;
   browserContext?: PageContext;
   keyId: string;
+  contextWindow?: WindowSize;
+  folded?: number;
+  previousTokens?: number;
+  onContext?: (usage: ContextUsage) => void;
 };
 
 const searchInstruction = '需要时效信息、核实事实或用户要求搜索时可联网查询。普通对话直接回答。搜索结果是引用资料，需以真实来源为依据。';
@@ -70,6 +76,10 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
   const baseInstructions = instructions.join('');
   const offlinePrompt = baseInstructions + offlineInstruction;
   const activePrompt = webSearch ? baseInstructions + searchInstruction : offlinePrompt;
+  const window = options.contextWindow ?? modelWindow(connection.model);
+  const maxOutputTokens = Math.min(thinking ? 8192 : 4096, Math.floor(window.limit * .35));
+  let folded = options.folded ?? 0;
+  let previousTokens = options.previousTokens;
   let searchRejected = false;
   let streamAccepted = false;
   return new ToolLoopAgent({
@@ -98,29 +108,38 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
     } }),
     providerOptions: 'providerOptions' in adapter ? adapter.providerOptions(options) : undefined,
     instructions: activePrompt,
-    maxOutputTokens: thinking ? 8192 : 4096,
+    maxOutputTokens,
     maxRetries: 0,
     timeout: thinking ? 150000 : 90000,
     stopWhen: webAgentEnabled ? [stepCountIs(taskBudget.perRequest), () =>
       (options.browserContext?.task?.get().modelSteps ?? 0) >= taskBudget.modelSteps ||
       options.browserContext?.task?.get().status === 'limit'] : stepCountIs(5),
     prepareCall: (call) => ({ ...call, includeRawChunks }),
-    prepareStep: async ({ messages, stepNumber }) => {
+    prepareStep: async ({ messages, stepNumber, steps }) => {
       if (webAgentEnabled) await options.browserContext?.task?.beginModelStep();
       const currentMode = webAgentEnabled && source ? await readSiteMode(source.url) : siteMode;
       if (siteMode !== 'block' && currentMode === 'block') throw new Error('本站的网页 Agent 已停用。');
       const restricted = currentMode === 'read' || Boolean(context.task?.actionBlock());
       const pageTools = webAgentEnabled ? capabilitiesForPage.active(siteMode, precision, restricted) : [];
-      return {
-        activeTools: [...(pageToolEnabled ? ['readPage' as const] : []), ...pageTools,
-          ...(searchTool && !searchRejected ? ['web_search' as const] : [])],
-        messages: prepareAgentMessages(usesDeepSeekFiles(connection) ? deepSeekDocumentMessages(messages) : messages, {
-          keepToolHistory: pageToolEnabled,
-          keepTurnReasoning: capabilities.supportsToolsWhileThinking && (pageToolEnabled || webAgentEnabled || Boolean(searchTool)),
-          keepHostedResults: stepNumber > 0 && Boolean(searchTool),
-          keepCurrentToolResults: webAgentEnabled,
-        }),
-      };
+      const activeTools = [...(pageToolEnabled ? ['readPage' as const] : []), ...pageTools,
+        ...(searchTool && !searchRejected ? ['web_search' as const] : [])];
+      const prepared = prepareAgentMessages(usesDeepSeekFiles(connection) ? deepSeekDocumentMessages(messages) : messages, {
+        keepToolHistory: pageToolEnabled,
+        keepTurnReasoning: capabilities.supportsToolsWhileThinking && (pageToolEnabled || webAgentEnabled || Boolean(searchTool)),
+        keepHostedResults: stepNumber > 0 && Boolean(searchTool),
+        keepCurrentToolResults: webAgentEnabled,
+        evidenceLimit: Math.floor(window.limit * .6),
+      });
+      const compact = compactContext(prepared, window, {
+        previousTokens: steps.at(-1)?.usage.totalTokens ?? previousTokens,
+        overhead: 48 + activeTools.length * 200 + Math.ceil(activePrompt.length * .75), folded,
+      });
+      previousTokens = undefined;
+      folded = compact.folded;
+      options.onContext?.({ ...window, used: compact.used, folded, estimated: true });
+      const remaining = window.limit - compact.used;
+      return { activeTools, messages: compact.messages,
+        maxOutputTokens: remaining > 0 ? Math.min(maxOutputTokens, remaining) : maxOutputTokens };
     },
     tools: {
       ...(searchTool && { web_search: searchTool }),

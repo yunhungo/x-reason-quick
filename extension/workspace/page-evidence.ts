@@ -6,14 +6,12 @@
 import type { JSONValue, ModelMessage, ToolResultPart } from 'ai';
 import { estimateStreamTokens } from './stream-speed';
 
-const snapshotLimit = 36_000;
-const evidenceLimit = 60_000;
 type PageObject = { [key: string]: JSONValue | undefined };
 type Output = ToolResultPart['output'];
 type Baseline = { id: number; header: string; targets: string; rows: string[] };
 const cost = (json: string) => Math.max(estimateStreamTokens(json), json.length / 3);
 
-function observation(raw: PageObject, id: number, base?: Baseline) {
+function observation(raw: PageObject, id: number, snapshotLimit: number, base?: Baseline) {
   const { scope: _scope, elements, goalMet, ...header } = raw;
   const status = typeof goalMet === 'boolean' ? { goalMet } : {};
   const visible: JSONValue[] = [];
@@ -22,8 +20,8 @@ function observation(raw: PageObject, id: number, base?: Baseline) {
     header.url = header.url.slice(0, 512);
     header.truncated = true;
   }
-  if (typeof header.excerpt === 'string' && cost(JSON.stringify(header)) > snapshotLimit - 6_000) {
-    header.excerpt = header.excerpt.slice(0, 20_000);
+  if (typeof header.excerpt === 'string' && cost(JSON.stringify(header)) > snapshotLimit - Math.min(6_000, snapshotLimit / 4)) {
+    header.excerpt = header.excerpt.slice(0, Math.min(20_000, Math.floor(snapshotLimit * .6)));
     header.truncated = true;
   }
   let size = cost(JSON.stringify(header));
@@ -68,7 +66,9 @@ function observation(raw: PageObject, id: number, base?: Baseline) {
 
 // Rebuild deterministically from SDK messages, including after approval. The lookup is local to this turn.
 // Evict a whole group only when the next result overflows. Sliding eviction would rewrite every prefix.
-export function pageEvidence(messages: ModelMessage[]) {
+export function pageEvidence(messages: ModelMessage[], budget = 60_000) {
+  const evidenceLimit = Math.min(60_000, budget);
+  const snapshotLimit = Math.min(36_000, evidenceLimit);
   const outputs = new Map<ToolResultPart, Output>();
   const queries = new Map<string, string>();
   const bases = new Map<string, Baseline>();
@@ -77,6 +77,12 @@ export function pageEvidence(messages: ModelMessage[]) {
   let document: string | undefined;
   let used = 0;
   let id = 0;
+  function evict() {
+    for (const [previous, summary] of group) outputs.set(previous, summary);
+    bases.clear();
+    group.clear();
+    used = 0;
+  }
   for (const message of messages) {
     if (message.role === 'assistant' && Array.isArray(message.content)) {
       for (const part of message.content) {
@@ -95,25 +101,37 @@ export function pageEvidence(messages: ModelMessage[]) {
         continue;
       }
       if (toolName !== 'inspectPage' || output.type !== 'json' || !output.value ||
-          typeof output.value !== 'object' || Array.isArray(output.value) || !Array.isArray(output.value.elements)) {
+          typeof output.value !== 'object' || Array.isArray(output.value)) {
         bases.clear();
         continue;
       }
       const raw = output.value;
+      if ('result' in raw) {
+        const size = cost(JSON.stringify(raw));
+        if (size > evidenceLimit) {
+          outputs.set(part, { type: 'json', value: { truncated: true, error: '结果超过本轮网页预算，请缩小查询范围。' } });
+          continue;
+        }
+        if (used + size > evidenceLimit) evict();
+        group.set(part, { type: 'json', value: { omitted: true, ...(typeof raw.goalMet === 'boolean' && { goalMet: raw.goalMet }) } });
+        used += size;
+        continue;
+      }
+      if (!Array.isArray(raw.elements)) {
+        bases.clear();
+        continue;
+      }
       const query = queries.get(part.toolCallId);
       const scope = typeof raw.scope === 'string' && raw.scope ? JSON.stringify([raw.scope, raw.url]) : undefined;
       if (!scope || document !== scope) bases.clear();
       document = scope;
       const key = scope && query ? JSON.stringify([raw.view, query]) : undefined;
-      let result = observation(raw, ++id, key ? bases.get(key) : undefined);
+      let result = observation(raw, ++id, snapshotLimit, key ? bases.get(key) : undefined);
       let size = cost(JSON.stringify(result.value));
       if (used + size > evidenceLimit) {
-        for (const [previous, summary] of group) outputs.set(previous, summary);
-        bases.clear();
-        group.clear();
-        used = 0;
+        evict();
         if (!result.baseline) {
-          result = observation(raw, id);
+          result = observation(raw, id, snapshotLimit);
           size = cost(JSON.stringify(result.value));
         }
       }

@@ -16,6 +16,7 @@ import type { AgentMode, SiteMode } from '@/extension/web-agent/site-policy';
 import { ChatAttachment } from '@/extension/workspace/ChatAttachment/ChatAttachment';
 import { ThinkingControl } from '@/extension/workspace/ThinkingControl/ThinkingControl';
 import { SessionUsagePopover } from '@/extension/workspace/SessionUsagePopover/SessionUsagePopover';
+import type { ContextUsage } from '@/extension/workspace/context-budget';
 import type { SessionUsage } from '@/extension/workspace/session-usage';
 import { StreamSpeedPopover } from '@/extension/workspace/StreamSpeedPopover/StreamSpeedPopover';
 import type { StreamSpeed } from '@/extension/workspace/stream-speed';
@@ -50,6 +51,7 @@ type Props = {
   running: boolean;
   onPausePageTask?: () => void;
   sessionUsage: SessionUsage;
+  contextUsage: ContextUsage;
   speed: StreamSpeed;
   initialDraft?: Draft;
   quotes: ComposerQuote[];
@@ -68,7 +70,7 @@ type Props = {
 
 export const ChatComposer = memo(function ChatComposer({ profileId, profileName, connection, preferred, catalog, levels, effort, connected, locked, running, initialDraft, onDraftChange, toolbarActions,
   canSearch, webSearch, onSearchChange, onSettings, onModelChange, onEffortChange, canAccelerate, serviceTier, onServiceTierChange,
-  sessionUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef, onPausePageTask,
+  sessionUsage, contextUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef, onPausePageTask,
   agentBound, agentHost, agentEnabled, agentSupported, agentMode, onAgentMode, onAgentToggle, scriptReference, onRemoveScriptReference }: Props) {
   const aui = useAui();
   const singleModelInHeader = toolbarActions && connected && !canAccelerate && profileName === connection.model &&
@@ -138,7 +140,7 @@ export const ChatComposer = memo(function ChatComposer({ profileId, profileName,
         </button>}
         <ThinkingControl profileId={profileId} connection={connection} levels={levels} effort={effort}
           disabled={locked || !connected} onChange={onEffortChange} />
-        {sessionUsage.replyCount > 0 && <SessionUsagePopover usage={sessionUsage} onOpenSettings={onSettings} />}
+        {connected && <SessionUsagePopover usage={sessionUsage} context={contextUsage} onOpenSettings={onSettings} />}
         <StreamSpeedPopover speed={speed} compact={agentEnabled} />
         <div className='composer-actions'>
           {!singleModelInHeader && <ModelMenu connection={connection} preferred={preferred} catalog={catalog} disabled={locked}
