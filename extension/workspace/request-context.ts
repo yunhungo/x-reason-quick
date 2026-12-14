@@ -50,6 +50,14 @@ export function prepareAgentMessages(messages: ModelMessage[], options: {
     const content = message.content.filter((part) => {
       if (part.type === 'reasoning') return currentTurn && options.keepTurnReasoning;
       return keepTools || part.type === 'text';
+    }).map((part) => {
+      // Only the provider-facing history is compacted. The SDK retains the exact
+      // fields for approval, execution and verification.
+      if (part.type !== 'tool-call' || part.toolName !== 'fillPageFields') return part;
+      const { input } = part;
+      const fieldCount = input && typeof input === 'object' && 'fields' in input && Array.isArray(input.fields)
+        ? input.fields.length : undefined;
+      return { ...part, input: fieldCount === undefined ? {} : { fieldCount } };
     });
     return content.length ? [{ ...message, content }] : [];
   });

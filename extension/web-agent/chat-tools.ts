@@ -9,6 +9,7 @@ import { pageChanged } from './page-target';
 import type { PageTarget } from './page-target';
 import { createPageSession } from './page-session';
 import { preparePageQuery, queryLength, querySnapshot } from './page-query';
+import { executeQueryBatch } from './page-query-batch';
 import { capturePageImage } from './page-capture';
 import type { ShowScreenshotAccess } from './page-capture';
 import { matchesPage, pageURL, scriptDraftInput, scriptDraftSchema, styleProperties } from './script-contract';
@@ -56,15 +57,42 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
   const session = context.session ?? createPageSession(target, context.tabs);
   context.session = session;
   async function inspect(view: PageView, query: string, selector?: string, script?: string, signal?: AbortSignal) {
+    const program = script === undefined ? undefined : preparePageQuery(script);
+    if (program && 'error' in program) return program;
+    if (program?.batch) {
+      if (query.trim() || selector) return { error: '请在每项并发查询内指定 query 或 selector。' };
+      const target = session.target();
+      if (!target) return { error: pageChanged };
+      const { calls } = program.batch;
+      const allowed = capabilities.active('read', false, false);
+      if (calls.some(({ tool }) => !allowed.includes(tool))) return { error: '查询网页脚本时请传 include="scripts"。' };
+      const results = await executeQueryBatch(calls, async ({ tool, input }) => {
+        if (tool === 'listPageScripts') return listScripts(input.scriptId, signal);
+        if (tool === 'readPageScript') return readScript(input.scriptId, signal);
+        const { view, query = '', selector } = input;
+        capabilities.observe(view);
+        const data = view === 'images' ? await session.inspectImages(query, selector, signal)
+          : await session.inspect(query, selector, signal, view, [], program.elementText);
+        if ('error' in data) return data;
+        const { scope: _scope, ...page } = data;
+        return page;
+      }, signal);
+      if (session.target() !== target || await readSiteMode(target.url) === 'block' || session.target() !== target)
+        return { error: pageChanged };
+      signal?.throwIfAborted();
+      for (const [index, item] of results.entries()) {
+        if ('error' in item && typeof item.error === 'string') return { error: `第${index + 1}项查询失败，${item.error}` };
+      }
+      const truncated = results.some((item) => 'truncated' in item && item.truncated === true);
+      return { ...querySnapshot(program, {}, undefined, { results }), ...(truncated && { truncated }) };
+    }
     if (view === 'images') {
       if (script) return { error: '定位图片时请用 selector 或 query，不要传 script。' };
       return session.inspectImages(query, selector, signal);
     }
-    const program = script === undefined ? undefined : preparePageQuery(script);
-    if (program && 'error' in program) return program;
     if (program?.selectors.length && (query.trim() || selector))
-      return { error: '使用 page.select 时请把选择器全部写在脚本内。' };
-    const snapshot = await session.inspect(query, selector, signal, view, program?.selectors);
+      return { error: '脚本已指定选择器，请省略 query 和 selector。' };
+    const snapshot = await session.inspect(query, selector, signal, view, program?.selectors, program?.elementText);
     if ('error' in snapshot) return snapshot;
     const { scope: _scope, matches, ...page } = snapshot;
     const result = !program ? snapshot : {
@@ -90,6 +118,28 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
     const page = source();
     const draft = drafts.get(id);
     return draft && page && matchesPage(draft, page) ? draft : undefined;
+  }
+  async function listScripts(scriptId: string | undefined, abortSignal?: AbortSignal) {
+    abortSignal?.throwIfAborted();
+    if (!source()) return { error: pageChanged };
+    const document = session.target();
+    const state = document ? await scriptCommand(document, { kind: 'list', scriptId }).catch(() => null) : null;
+    const scripts = state?.scripts ?? await forPage();
+    abortSignal?.throwIfAborted();
+    if (scriptId) {
+      if (!state?.execution) return { error: '无法确认当前页面的运行情况。' };
+      if (!scripts.some(({ id }) => id === scriptId) && !scopedDraft(scriptId)) return { error: '找不到当前网页的脚本。' };
+      return { execution: state.execution };
+    }
+    const unsaved = [...drafts.values()].filter(({ id }) => scopedDraft(id) && !scripts.some((saved) => saved.id === id));
+    return { scripts: scripts.map(({ id, name, path }) => ({
+      id, name, path, running: state?.running.some((item) => item.id === id),
+    })), drafts: unsaved.length ? unsaved.map(({ id, name }) => ({ id, name })) : undefined };
+  }
+  async function readScript(scriptId: string, abortSignal?: AbortSignal) {
+    abortSignal?.throwIfAborted();
+    const script = (await forPage()).find(({ id }) => id === scriptId) ?? scopedDraft(scriptId);
+    return script ? { script } : { error: '此脚本已删除或不适用于当前页面。' };
   }
   function draftFor(input: z.infer<typeof scriptDraftInput>, path: string | null, base?: { id: string; revision: number }) {
     const page = source();
@@ -155,11 +205,15 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
         query: z.string().trim().max(200).optional().describe('关键词，空串概览。只加载 include 时省略。'),
         selector: z.string().trim().min(1).max(220).optional().describe('已知的 CSS 选择器，直接读取匹配元素。'),
         script: z.string().trim().min(1).max(queryLength).optional().describe(
-          '多处读取用只读 JS 一次汇总。例 return page.select("h2").map(x=>x.name)。最多8组固定CSS，勿同时传query/selector。也可筛选page.elements。'),
+          '只读快照。例 return {title:page.title,url:page.url,h2:page.select("h2").map(x=>x.name)}。支持 const、数组、document.querySelector 和 querySelectorAll。最多8组固定CSS，省略query/selector。' +
+          '跨视图并发例 const [a,b]=await Promise.all([inspectPage({view:"controls"}),inspectPage({view:"images"})]);return [a.elements.length,b.elements.map(x=>x.ref)]。' +
+          '最多8项，也可用已加载的 listPageScripts/readPageScript。禁止其他页面API。'),
       }),
       execute: async ({ query, selector, view, include, script }, { abortSignal }) => {
         const document = session.target();
         if (document && await readSiteMode(document.url) === 'block') return { error: '本站的网页 Agent 已停用。' };
+        abortSignal?.throwIfAborted();
+        if (session.target() !== document) return { error: pageChanged };
         const selected = capabilities.observe(view, include);
         if (include && query === undefined && !selector && !view && script === undefined) return { requested: include };
         const result = await inspect(selected, query ?? '', selector, script, abortSignal);
@@ -204,32 +258,12 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
     listPageScripts: tool({
       description: '列出当前网页脚本。传 scriptId 只查该脚本的运行情况、规则匹配或失败原因。',
       inputSchema: scriptKey.partial(),
-      execute: async ({ scriptId }, { abortSignal }) => {
-        abortSignal?.throwIfAborted();
-        if (!source()) return { error: pageChanged };
-        const document = session.target();
-        const state = document ? await scriptCommand(document, { kind: 'list', scriptId }).catch(() => null) : null;
-        const scripts = state?.scripts ?? await forPage();
-        abortSignal?.throwIfAborted();
-        if (scriptId) {
-          if (!state?.execution) return { error: '无法确认当前页面的运行情况。' };
-          if (!scripts.some(({ id }) => id === scriptId) && !scopedDraft(scriptId)) return { error: '找不到当前网页的脚本。' };
-          return { execution: state.execution };
-        }
-        const unsaved = [...drafts.values()].filter(({ id }) => scopedDraft(id) && !scripts.some((saved) => saved.id === id));
-        return { scripts: scripts.map(({ id, name, path }) => ({
-          id, name, path, running: state?.running.some((item) => item.id === id),
-        })), drafts: unsaved.length ? unsaved.map(({ id, name }) => ({ id, name })) : undefined };
-      },
+      execute: ({ scriptId }, { abortSignal }) => listScripts(scriptId, abortSignal),
     }),
     readPageScript: tool({
       description: '读取本页指定脚本或草案的代码。',
       inputSchema: scriptKey,
-      execute: async ({ scriptId }, { abortSignal }) => {
-        abortSignal?.throwIfAborted();
-        const script = (await forPage()).find(({ id }) => id === scriptId) ?? scopedDraft(scriptId);
-        return script ? { script } : { error: '此脚本已删除或不适用于当前页面。' };
-      },
+      execute: ({ scriptId }, { abortSignal }) => readScript(scriptId, abortSignal),
     }),
     proposePageScript: tool<z.infer<typeof scriptDraftInput>, ReturnType<typeof draftFor>>({
       description: '为当前网页生成可试运行和保存的 JavaScript 草案。' + scriptFormat,

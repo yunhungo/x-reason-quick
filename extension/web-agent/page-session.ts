@@ -33,13 +33,14 @@ export function createPageSession(initial: PageTarget | null, tabs?: ReturnType<
     return current === document && frame?.result ? frame.result : { error: pageChanged };
   }
 
-  async function inspect(query: string, selector?: string, signal?: AbortSignal, view: Exclude<PageView, 'images'> = 'read', selectors: string[] = []) {
+  async function inspect(query: string, selector?: string, signal?: AbortSignal, view: Exclude<PageView, 'images'> = 'read',
+    selectors: string[] = [], elementText = false) {
     signal?.throwIfAborted();
     const document = current;
     if (!document) return { error: pageChanged };
     const [frame] = await chrome.scripting.executeScript({
       target: injectionTarget(document), world: 'ISOLATED', func: snapshotPage,
-      args: [document.url, query, selector ?? '', view, snapshotLimits, selectors],
+      args: [document.url, query, selector ?? '', view, { ...snapshotLimits, elementText }, selectors],
     }).catch(() => []);
     signal?.throwIfAborted();
     if (current !== document) return { error: pageChanged };

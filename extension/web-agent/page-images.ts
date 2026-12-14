@@ -67,14 +67,21 @@ export function snapshotImages(url: string, query: string, selector: string, lim
   }
   candidates.sort((a, b) => b.width * b.height - a.width * a.height);
   const scope = crypto.randomUUID().slice(0, 8);
-  const refs: PageImages = new Map();
+  const world = globalThis as typeof globalThis & { dsquickPageImages?: PageImages };
+  // Concurrent image reads on the same document must not invalidate one another.
+  const refs = world.dsquickPageImages ??= new Map();
+  for (const [id, image] of refs) {
+    if (image.url !== url || !image.element.deref()?.isConnected) refs.delete(id);
+  }
   const elements = candidates.slice(0, limits.targeted).map(({ node, ...info }, index) => {
     const ref = `i${scope}.${index + 1}`;
     refs.set(ref, { element: new WeakRef(node), url });
     return { ref, ...info };
   });
-  const world = globalThis as typeof globalThis & { dsquickPageImages?: PageImages };
-  world.dsquickPageImages = refs;
+  for (const id of refs.keys()) {
+    if (refs.size <= limits.references) break;
+    refs.delete(id);
+  }
   return {
     scope, view: 'images', elements,
     truncated: visited > limits.visitedNodes || candidates.length > elements.length || undefined,

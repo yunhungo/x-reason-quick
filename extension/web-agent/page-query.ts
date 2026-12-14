@@ -3,14 +3,17 @@
  * @description 在已过滤的网页观察数据上解释只读 JavaScript 查询，仅输出选取的结果
  * @author yunhungo
  */
-import { parse } from 'acorn';
-import type { Expression, Program } from 'acorn';
+import type { Expression } from 'acorn';
 import type { JSONValue } from 'ai';
+import { forbidden, preparePageQuery, reserved, unsupported } from './page-query-plan';
+import type { PageQuery } from './page-query-plan';
 
-export const queryLength = 1600;
-const unsupported = '只支持 const 和 return、只读字段、数组及字符串查询，不可调用页面 API。';
+export { preparePageQuery, queryLength } from './page-query-plan';
+
 const excess = '查询量过大，请缩小选择器范围或用 slice 限制结果。';
-const forbidden = new Set(['__proto__', 'prototype', 'constructor']);
+// Method existence checks are truthy, but never expose native functions.
+const arrayMethods = new Map(['map', 'filter', 'find', 'some', 'every', 'reduce', 'sort', 'toSorted', 'slice', 'indexOf', 'includes']
+  .map((name) => [name, Symbol(name)]));
 const invalid = (): never => { throw new Error(unsupported); };
 
 function number(value: unknown) {
@@ -22,6 +25,7 @@ function property(value: unknown, name: string) {
   if (forbidden.has(name)) return invalid();
   if (typeof value === 'string' || Array.isArray(value)) {
     if (name === 'length') return value.length;
+    if (Array.isArray(value) && arrayMethods.has(name)) return arrayMethods.get(name);
     if (/^(0|[1-9]\d*)$/.test(name)) return value[Number(name)] as unknown;
     return invalid();
   }
@@ -30,9 +34,11 @@ function property(value: unknown, name: string) {
 }
 
 // Bound the expanded result, including objects that share the same nested arrays.
-function resultValue(result: unknown): JSONValue {
+function resultValue(result: unknown, requireValues: boolean): JSONValue {
   let remaining = 12_000;
   const serialized = JSON.stringify(result, (key, value: unknown) => {
+    if (requireValues && (value === undefined || typeof value === 'symbol'))
+      throw new Error('有字段缺少填写值，请检查字段映射。');
     remaining -= key.length + 2 + (typeof value === 'string' ? value.length : 0);
     if (remaining < 0) throw new Error(excess);
     if (typeof value === 'number') number(value);
@@ -45,42 +51,20 @@ function resultValue(result: unknown): JSONValue {
 
 type Bindings = Map<string, unknown>;
 
-type PageQuery = { program: Program; selectors: string[] };
-
-// Plan all literal reads before contacting the tab. Even calls inside a map
-// reuse the same rows and cannot generate extra page reads at runtime.
-export function preparePageQuery(script: string): PageQuery | { error: string } {
-  if (!script.trim() || script.length > queryLength) return { error: '请提供简短的 JS 查询。' };
-  const selectors = new Set<string>();
-  try {
-    const program = parse(script, { ecmaVersion: 2022, allowReturnOutsideFunction: true });
-    const pending: unknown[] = [program];
-    while (pending.length) {
-      const node = pending.pop();
-      if (!node || typeof node !== 'object') continue;
-      if ('type' in node && node.type === 'CallExpression') {
-        const { callee, arguments: args } = node as Extract<Expression, { type: 'CallExpression' }>;
-        if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier' &&
-            callee.object.name === 'page' && callee.property.type === 'Identifier' && callee.property.name === 'select') {
-          const css = args[0]?.type === 'Literal' && args[0].value;
-          if (args.length !== 1 || typeof css !== 'string' || !css.trim() || css.length > 220)
-            return { error: 'page.select 需要一个固定的 CSS 选择器字符串。' };
-          selectors.add(css);
-          if (selectors.size > 8) return { error: '请将一次查询合并为最多 8 组选择器。' };
-        }
-      }
-      pending.push(...Object.values(node).reverse());
-    }
-    return { program, selectors: [...selectors] };
-  } catch { return { error: 'JS 查询语法错误，请检查表达式。' }; }
-}
-
-// This interpreter has no global scope, dynamic member calls, code generation or mutable bindings.
-export function querySnapshot(script: string | PageQuery, page: object, groups?: number[][]): { result: JSONValue } | { error: string } {
+// All expressions run locally against data. Only the preplanned reads below
+// can refer to the page, and none of them calls live DOM methods.
+export function querySnapshot(script: string | PageQuery, page: object, groups?: number[][],
+  { results, requireValues = false }: { results?: object[]; requireValues?: boolean } = {}): { result: JSONValue } | { error: string } {
   const query = typeof script === 'string' ? preparePageQuery(script) : script;
   if ('error' in query) return query;
+  const { reads } = query;
   const elements: unknown[] = 'elements' in page && Array.isArray(page.elements) ? page.elements : [];
   const selected = new Map(query.selectors.map((css, i) => [css, groups?.[i]?.map((index) => elements[index])]));
+  const pageRows = new Set(elements);
+  if (query.batch && results?.length !== query.batch.calls.length) return { error: '并发查询缺少读取结果。' };
+  for (const item of results ?? []) {
+    if ('elements' in item && Array.isArray(item.elements)) for (const row of item.elements) pageRows.add(row);
+  }
   let work = 50_000;
   function charge(units = 1) {
     work -= units;
@@ -90,6 +74,12 @@ export function querySnapshot(script: string | PageQuery, page: object, groups?:
     charge();
     if (depth > 36) return invalid();
     const read = (child: Expression) => run(child, env, depth + 1);
+    const access = reads.get(node);
+    if (typeof access === 'string') return property(page, access);
+    if (access) {
+      const matches = selected.get(access.css) ?? invalid();
+      return access.first ? matches[0] ?? null : matches;
+    }
     switch (node.type) {
       case 'Literal':
         if (node.value === null || ['boolean', 'string', 'number'].includes(typeof node.value)) return node.value;
@@ -104,19 +94,38 @@ export function querySnapshot(script: string | PageQuery, page: object, groups?:
         if (node.optional && object == null) return undefined;
         const name = node.computed ? read(node.property) : node.property.type === 'Identifier' && node.property.name;
         if (typeof name !== 'string' && typeof name !== 'number') return invalid();
+        if (pageRows.has(object)) {
+          if (name === 'textContent') return property(object, 'innerText');
+          if (name === 'value' || name === 'innerHTML' || name === 'outerHTML')
+            throw new Error('仅提供过滤后的元素字段，请用 name 读取可见标签。');
+        }
         return property(object, String(name));
       }
       case 'ObjectExpression': {
         const entries: [string, unknown][] = [];
         for (const field of node.properties) {
-          if (field.type !== 'Property' || field.method || field.kind !== 'init' || field.computed ||
-              field.key.type !== 'Identifier' || forbidden.has(field.key.name)) return invalid();
-          entries.push([field.key.name, read(field.value)]);
+          if (field.type !== 'Property' || field.method || field.kind !== 'init' || field.computed) return invalid();
+          const key = field.key.type === 'Identifier' ? field.key.name : field.key.type === 'Literal' && field.key.value;
+          if (typeof key !== 'string' || forbidden.has(key) || entries.some(([name]) => name === key)) return invalid();
+          entries.push([key, read(field.value)]);
         }
         return Object.fromEntries(entries);
       }
-      case 'ArrayExpression':
-        return node.elements.map((part) => !part || part.type === 'SpreadElement' ? invalid() : read(part));
+      case 'ArrayExpression': {
+        const values: unknown[] = [];
+        for (const part of node.elements) {
+          if (!part) return invalid();
+          if (part.type !== 'SpreadElement') {
+            values.push(read(part));
+            continue;
+          }
+          const items = read(part.argument);
+          if (!Array.isArray(items)) return invalid();
+          charge(items.length);
+          values.push(...items);
+        }
+        return values;
+      }
       case 'ConditionalExpression': return read(node.test) ? read(node.consequent) : read(node.alternate);
       case 'LogicalExpression': {
         const left = read(node.left);
@@ -158,11 +167,15 @@ export function querySnapshot(script: string | PageQuery, page: object, groups?:
         if (member.type !== 'MemberExpression' || member.computed || member.property.type !== 'Identifier' ||
             member.object.type === 'Super' || node.arguments.length > 2) return invalid();
         const method = member.property.name;
-        const value = read(member.object);
         const [first, second] = node.arguments;
-        if (method === 'select' && value === page && first?.type === 'Literal' && typeof first.value === 'string' && !second)
-          return selected.get(first.value) ?? invalid();
         const arg = (input: typeof first) => input.type === 'SpreadElement' ? invalid() : read(input);
+        if (member.object.type === 'Identifier' && member.object.name === 'Array' && method === 'from' && first && !second) {
+          const items = arg(first);
+          if (!Array.isArray(items)) return invalid();
+          charge(items.length);
+          return items.slice();
+        }
+        const value = read(member.object);
         if (typeof value === 'string') {
           charge(value.length);
           if (!first && method === 'trim') return value.trim();
@@ -186,7 +199,7 @@ export function querySnapshot(script: string | PageQuery, page: object, groups?:
         if (first?.type !== 'ArrowFunctionExpression' || first.async || first.body.type === 'BlockStatement' ||
             (method === 'reduce' ? !second : Boolean(second))) return invalid();
         const body = first.body;
-        const params = first.params.map((param) => param.type === 'Identifier' ? param.name : invalid());
+        const params = first.params.map((param) => param.type === 'Identifier' && !reserved.has(param.name) ? param.name : invalid());
         const local = new Map(env);
         const apply = (...values: unknown[]) => {
           for (const [index, key] of params.entries()) local.set(key, values[index]);
@@ -207,22 +220,20 @@ export function querySnapshot(script: string | PageQuery, page: object, groups?:
     }
   }
   try {
-    const body = query.program.body.slice();
-    const env: Bindings = new Map([['page', page]]);
-    const last = body.pop();
-    for (const statement of body) {
-      if (statement.type !== 'VariableDeclaration' || statement.kind !== 'const') return invalid();
-      for (const { id, init } of statement.declarations) {
-        if (id.type !== 'Identifier' || env.has(id.name) || !init) return invalid();
-        env.set(id.name, run(init, env));
-      }
+    const env: Bindings = new Map<string, unknown>([['page', page], ['undefined', undefined]]);
+    if (query.batch && results) {
+      const { bindings } = query.batch;
+      if (typeof bindings === 'string') env.set(bindings, results);
+      else bindings.forEach((name, index) => env.set(name, results[index]));
     }
-    const expression = last?.type === 'ReturnStatement' ? last.argument :
-      last?.type === 'ExpressionStatement' ? last.expression : null;
-    if (!expression) return invalid();
-    return { result: resultValue(run(expression, env)) };
+    for (const { name, field, value } of query.steps) {
+      const next = run(value, env);
+      if (field === undefined) env.set(name, next);
+      else Object.defineProperty(env.get(name), field, { value: next, enumerable: true, configurable: true });
+    }
+    return { result: resultValue(run(query.result, env), requireValues) };
   } catch (error) {
-    if (error instanceof SyntaxError) return { error: 'JS 查询语法错误，请检查表达式。' };
+    if (error instanceof TypeError) return { error: '查询结果必须可序列化，不能包含循环引用。' };
     return { error: error instanceof Error && !(error instanceof RangeError) ? error.message : unsupported };
   }
 }

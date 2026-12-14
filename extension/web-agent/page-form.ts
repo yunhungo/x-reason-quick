@@ -4,14 +4,15 @@
  * @author yunhungo
  */
 import { z } from 'zod';
-import { pageRef } from './page-snapshot';
+import { pageRef, snapshotLimits } from './page-snapshot';
 import type { PageElementRegistry } from './page-snapshot';
 
 const target = z.object({ ref: pageRef, name: z.string().min(1).max(140) });
 export const fillPageInput = z.object({
   fields: z.array(target.extend({
     value: z.union([z.string().max(2000), z.boolean(), z.array(z.string().max(200)).max(20)]),
-  })).min(1).max(12),
+  })).min(1).max(snapshotLimits.controls).refine(
+    (items) => new Set(items.map(({ ref }) => ref)).size === items.length, '同一字段只能填写一次。'),
 });
 export const uploadPageInput = target.extend({ filename: z.string().min(1).max(255) });
 export type FillPageInput = z.infer<typeof fillPageInput>;
@@ -37,7 +38,7 @@ export function probePageForm(url: string, command: Command): PageFormResult {
     const field = record?.element.deref();
     if (record?.url !== url || record.name !== name ||
         !(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement || field instanceof HTMLSelectElement) ||
-        field.disabled || field.matches('[readonly], :disabled') || !field.isConnected || !field.getClientRects().length ||
+        field.disabled || field.matches('[readonly], :disabled, [aria-disabled="true"]') || !field.isConnected || !field.getClientRects().length ||
         field.closest('[data-dsquick], [hidden], [inert], [aria-hidden="true"]')) throw new Error('表单字段已变化或当前不可填写。');
     const label = compact(field.getAttribute('aria-label') || Array.from(field.labels ?? [], (item) => item.innerText).join(' ') ||
       field.getAttribute('placeholder') || field.name || field.id || field.localName);
@@ -49,12 +50,49 @@ export function probePageForm(url: string, command: Command): PageFormResult {
       throw new Error('USER_STEP');
     }
     const style = getComputedStyle(field);
-    if (style.visibility !== 'visible' || style.opacity === '0') throw new Error('表单字段当前不可见。');
+    if (style.visibility !== 'visible' || style.opacity === '0' ||
+        !field.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) throw new Error('表单字段当前不可见。');
     return field;
   }
   function notify(field: Field) {
     field.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     field.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  type Value = FillPageInput['fields'][number]['value'];
+  function prepare(field: Field, value: Value) {
+    if (field instanceof HTMLInputElement && /^(?:checkbox|radio)$/.test(field.type)) {
+      if (typeof value !== 'boolean' || field.type === 'radio' && !value) throw new Error('勾选项需要有效的勾选状态。');
+      return {
+        write: () => Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set?.call(field, value),
+        retained: () => field.checked === value,
+      };
+    }
+    if (field instanceof HTMLSelectElement) {
+      const permitted = new Set(Array.from(field.options)
+        .filter((item) => !item.disabled && !item.parentElement?.matches('optgroup:disabled')).map((item) => item.value));
+      if (field.multiple) {
+        if (!Array.isArray(value)) throw new Error('多选字段需要选项列表。');
+        const values = new Set(value);
+        if (value.some((item) => !permitted.has(item))) throw new Error('部分选项已不可用。');
+        return {
+          write: () => { for (const option of field.options) option.selected = values.has(option.value); },
+          retained: () => field.selectedOptions.length === values.size &&
+            [...field.selectedOptions].every((option) => values.has(option.value)),
+        };
+      }
+      if (typeof value !== 'string' || !permitted.has(value)) throw new Error('该选项已不可用。');
+    }
+    if (typeof value !== 'string' || field instanceof HTMLInputElement &&
+        !/^(?:text|search|email|url|tel|number|date|time|datetime-local|month|week|color|range)$/.test(field.type)) {
+      throw new Error('该字段需要普通文本或所支持的输入类型。');
+    }
+    const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype
+      : field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
+    return {
+      write: () => Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value),
+      retained: () => field.value === value,
+    };
   }
 
   let applied = 0;
@@ -86,41 +124,39 @@ export function probePageForm(url: string, command: Command): PageFormResult {
         ? { status: 'verified', detail: '已选中文件。', applied: 1 }
         : { status: 'partial', detail: '无法确认页面保留了所选的文件。' };
     }
-    for (const item of command.input.fields) resolve(item.ref, item.name);
+    const targets = command.input.fields.map(({ ref, name }) => resolve(ref, name));
+    if (new Set(targets).size !== targets.length) throw new Error('同一字段只能填写一次。');
+    if (targets.some((field) => field.form !== targets[0].form)) throw new Error('请分开填写不同的表单。');
     if (command.kind === 'check-fields') return { status: 'verified', detail: '字段可填写。', applied: 0 };
-    for (const { ref, name, value } of command.input.fields) {
-      if (location.href !== url) throw new Error('网页已切换。');
-      const field = resolve(ref, name);
-      if (field instanceof HTMLInputElement && /^(?:checkbox|radio)$/.test(field.type)) {
-        if (typeof value !== 'boolean' || field.type === 'radio' && !value) throw new Error('勾选项需要有效的勾选状态。');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set?.call(field, value);
-        notify(field);
-        if (!field.isConnected || field.checked !== value) throw new Error('页面未保留勾选状态。');
-      } else if (field instanceof HTMLSelectElement && field.multiple) {
-        if (!Array.isArray(value)) throw new Error('多选字段需要选项列表。');
-        const values = new Set(value);
-        const permitted = Array.from(field.options).filter((item) => !item.disabled && !item.parentElement?.matches('optgroup:disabled'));
-        if ([...values].some((item) => !permitted.some((option) => option.value === item))) throw new Error('部分选项已不可用。');
-        for (const option of field.options) option.selected = values.has(option.value);
-        notify(field);
-        if (!field.isConnected || field.selectedOptions.length !== values.size ||
-            [...field.selectedOptions].some((option) => !values.has(option.value))) throw new Error('页面未保留选中状态。');
-      } else {
-        if (typeof value !== 'string' || field instanceof HTMLInputElement &&
-            !/^(?:text|search|email|url|tel|number|date|time|datetime-local|month|week|color|range)$/.test(field.type)) {
-          throw new Error('该字段需要普通文本或所支持的输入类型。');
-        }
-        if (field instanceof HTMLSelectElement && !Array.from(field.options).some((option) =>
-          option.value === value && !option.disabled && !option.parentElement?.matches('optgroup:disabled'))) {
-          throw new Error('该选项已不可用。');
-        }
-        const prototype = field instanceof HTMLInputElement ? HTMLInputElement.prototype
-          : field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
-        Object.getOwnPropertyDescriptor(prototype, 'value')?.set?.call(field, value);
-        notify(field);
-        if (!field.isConnected || field.value !== value) throw new Error('页面未保留设定的值。');
+
+    // Validate the whole batch before the first event. A change handler can then
+    // replace controls, change options or reset an earlier field.
+    const radios = new Set<string>();
+    const { fields } = command.input;
+    const form = targets[0].form;
+    for (const [index, field] of targets.entries()) {
+      if (field instanceof HTMLInputElement && field.type === 'radio' && field.name) {
+        if (radios.has(field.name)) throw new Error('同组单选项只能选择一个。');
+        radios.add(field.name);
       }
+      prepare(field, fields[index].value);
+    }
+    function current(index: number) {
+      if (location.href !== url) throw new Error('网页已切换。');
+      const { ref, name, value } = fields[index];
+      const field = resolve(ref, name);
+      if (field !== targets[index] || field.form !== form) throw new Error('表单字段已变化，请重新观察。');
+      return prepare(field, value);
+    }
+    for (const [index, field] of targets.entries()) {
+      const action = current(index);
+      action.write();
+      notify(field);
+      if (!field.isConnected || !action.retained()) return { status: 'partial', detail: '页面未保留设定的值。', applied };
       applied++;
+    }
+    if (targets.some((_, index) => !current(index).retained())) {
+      return { status: 'partial', detail: '页面重置了先前填写的字段，请重新检查。', applied };
     }
     return { status: 'verified', detail: '已核对填写后的表单状态。', applied };
   } catch (error) {

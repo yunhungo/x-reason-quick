@@ -7,7 +7,8 @@ import { tool } from 'ai';
 import { z } from 'zod';
 import { pageClickInput, pageExpectation } from './page-interaction';
 import type { PageClickInput } from './page-interaction';
-import { fillPageInput, uploadPageInput } from './page-form';
+import { formToolInput } from './form-program';
+import { uploadPageInput } from './page-form';
 import type { PageFile, PageFormResult } from './page-form';
 import { pageTabInput } from './page-tabs';
 import type { createPageTabs } from './page-tabs';
@@ -102,8 +103,9 @@ export function interactiveTools(session: Session, context: InteractiveContext) 
         abortSignal, toolCallId, checkFor(input.expect)),
     }),
     fillPageFields: tool({
-      description: '经用户确认填写所观察到的普通字段，可设置文本、选择和勾选。敏感字段交给用户。',
-      inputSchema: fillPageInput,
+      description: '一次填写整组普通字段，不提交。传 fields 或只读 script，如 return {"昵称":"小蓝","城市":"杭州","订阅":true}。' +
+        '也可从 page.elements 或 page.select 返回 {ref,name,value} 数组。只填用户明确提供的值，敏感项交给用户。',
+      inputSchema: formToolInput(session),
       needsApproval: async (input, options) => {
         const check = await session.checkFields(input);
         if (check.status === 'verified') return approval('fill')(input, options);

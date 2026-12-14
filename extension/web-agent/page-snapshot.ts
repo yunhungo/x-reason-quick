@@ -27,7 +27,7 @@ export const snapshotLimits = {
 
 // Chrome serializes the function without its module scope. Pass the limits explicitly.
 export function snapshotPage(expectedURL: string, query: string, selector: string, view: PageView,
-  limits: typeof snapshotLimits & { textOnly?: boolean }, selectors: string[] = []) {
+  limits: typeof snapshotLimits & { textOnly?: boolean; elementText?: boolean }, selectors: string[] = []) {
   if (location.href !== expectedURL || !document.body) return { error: '来源网页已变化，请重新发起请求。' };
 
   const excluded = 'script, style, template, noscript, iframe, [hidden], [inert], [aria-hidden="true"], [contenteditable], [data-dsquick], input[type="hidden"]';
@@ -177,7 +177,8 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
     if (count < element.options.length) truncated = true;
     return Array.from({ length: count }, (_, i) => {
       const option = element.options[i];
-      return { value: clean(option.value, 160), name: clean(option.label, 160), disabled: option.disabled || undefined };
+      return { value: clean(option.value, 160), name: clean(option.label, 160),
+        disabled: option.disabled || option.parentElement?.matches('optgroup:disabled') || undefined };
     });
   }
   // Sample numbered lists only in a broad overview. Exact matches and explicit queries retain each target.
@@ -215,6 +216,29 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
       width: image.naturalWidth || undefined, height: image.naturalHeight || undefined,
     };
   }
+  // Reading raw textContent would also include hidden children and textarea
+  // defaults. Only visit visible text when the query explicitly asks for it.
+  let textNodesLeft = limits.textNodes;
+  let textLeft = limits.excerpt;
+  const omitText = `${excluded}, ${fields}, option`;
+  function visibleText(element: Element) {
+    if (element.closest(omitText)) return '';
+    const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    let result = '';
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (textNodesLeft-- <= 0 || result.length >= textLeft) { truncated = true; break; }
+      const parent = node.parentElement;
+      if (!parent || parent.closest(omitText) || !parent.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) continue;
+      const part = clean(node.nodeValue, textLeft - result.length + 1);
+      if (part) result += (result ? ' ' : '') + part;
+    }
+    if (result.length > textLeft) {
+      truncated = true;
+      result = result.slice(0, textLeft);
+    }
+    textLeft -= result.length;
+    return result;
+  }
   const elements = rows.map(({ element, name, adHint }) => {
     const style = styles ? getComputedStyle(element) : undefined;
     const parent = element.parentElement;
@@ -222,10 +246,12 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
       tag: element.localName,
       role: clean(element.getAttribute('role'), 50) || undefined,
       name: name || undefined,
+      ...(limits.elementText && { innerText: visibleText(element) }),
       ...(exactQuery && element instanceof HTMLImageElement && imageInfo(element)),
       field: element instanceof HTMLInputElement ? element.type
         : element.matches('select, textarea') ? element.localName : undefined,
       options: optionsFor(element),
+      multiple: element instanceof HTMLSelectElement && element.multiple || undefined,
       disabled: element.matches(':disabled, [aria-disabled="true"]') || undefined,
       expanded: element.getAttribute('aria-expanded') ?? undefined,
       checked: element instanceof HTMLInputElement && /^(checkbox|radio)$/.test(element.type) ? element.checked : undefined,

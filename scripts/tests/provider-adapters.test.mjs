@@ -1315,3 +1315,57 @@ test('native adapter usage omits synthesized zeros while preserving explicitly r
   assert.equal(actual.cacheReadTokens, 0);
   assert.equal(actual.reasoningTokens, undefined);
 });
+
+test('a programmatic form call reaches approval as exact fields and never re-runs the program on approval', async (t) => {
+  fixtureStorage(t, { id: openai.keyId, provider: 'openai', baseURL: openai.baseURL, secret: 'fixture-key' });
+  const signal = new AbortController().signal;
+  const fields = [{ name: '姓名', ref: crypto.randomUUID(), value: '小蓝' },
+    { name: '订阅', ref: crypto.randomUUID(), value: false }];
+  const actions = [];
+  const bodies = [];
+  const script = 'return {"姓名":"小蓝","订阅":false}';
+  t.mock.getter(globalThis, 'navigator', () => ({ locks: { request: async (_, options, run) => run() } }));
+  globalThis.chrome.scripting.executeScript = async ({ args }) => {
+    if (!args) return [{ documentId: 'current', result: source.url }];
+    if (args[3] === 'form') {
+      actions.push('snapshot');
+      return [{ result: { elements: fields.map(({ name, ref }, i) => ({ name, ref, selector: '#f' + i, field: i ? 'checkbox' : 'text' })) } }];
+    }
+    actions.push(args[1].kind);
+    if (args[1].kind === 'fill') assert.deepEqual(args[1].input.fields, fields);
+    return [{ result: { status: 'verified', detail: '完成' } }];
+  };
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) return responseStream([
+      ...outputEvents({ type: 'function_call', id: 'fc_form', call_id: 'call_form', name: 'fillPageFields',
+        arguments: JSON.stringify({ script }), status: 'completed' }, 0, {
+        type: 'function_call', id: 'fc_form', call_id: 'call_form', name: 'fillPageFields', arguments: '',
+      }),
+      { type: 'response.completed', response: {} },
+    ]);
+    const [added, done] = outputEvents({ type: 'message', id: 'msg_reply' }, 0);
+    return responseStream([added, { type: 'response.output_text.delta', item_id: 'msg_reply', delta: '完成' },
+      done, { type: 'response.completed', response: {} }]);
+  });
+  const transport = createTransport(() => ({ ...openai, useWebAgent: true, usePageSelection: false }));
+  const user = { id: 'newform', role: 'user', parts: [{ type: 'text', text: '填写表单' }] };
+  const send = (messages) => transport.sendMessages({ messages, chatId: 'form', trigger: 'submit-message', abortSignal: signal });
+  let latest;
+  for await (const message of readUIMessageStream({ stream: await send([user]), terminateOnError: true })) latest = message;
+  const call = latest.parts.find((part) => part.type === 'tool-fillPageFields');
+  assert.equal(call?.state, 'approval-requested');
+  assert.deepEqual(call.input, { fields });
+  assert.deepEqual(actions, ['snapshot', 'check-fields']);
+  const parts = latest.parts.map((part) => part === call
+    ? { ...part, state: 'approval-responded', approval: { ...part.approval, approved: true } } : part);
+  const stream = await send([user, { ...latest, parts }]);
+  for await (const message of readUIMessageStream({ message: latest, stream, terminateOnError: true })) latest = message;
+  assert.equal(actions.filter((action) => action === 'fill').length, 1);
+  assert.equal(actions.filter((action) => action === 'snapshot').length, 1);
+  assert.equal(bodies.length, 2);
+  const replay = bodies[1].input.find((part) => part.type === 'function_call' && part.name === 'fillPageFields');
+  assert.deepEqual(JSON.parse(replay.arguments), { fieldCount: 2 });
+  assert.doesNotMatch(JSON.stringify(bodies[1].input), /小蓝|return .*订阅/);
+  assert.doesNotMatch(JSON.stringify(transcript([latest])), /小蓝|return .*订阅/);
+});

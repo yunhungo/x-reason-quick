@@ -885,6 +885,79 @@ test('a JS query reads several selectors once and sends only the requested proje
   assert.equal(calls.length, 1);
 });
 
+test('a query can assemble a local result from page metadata and several headings in one read', async () => {
+  const script = `const out = {};
+out.title = document.title;
+out.url = location.href;
+out.h1 = page.select("h1").slice(0,5).map(x=>x.name);
+out.h2 = page.select("h2").slice(0,20).map(x=>x.name);
+out.meta = page.select("meta").map ? undefined : undefined;
+return out;`;
+  const calls = [];
+  const session = {
+    target: () => null,
+    async inspect(query, selector, signal, view, selectors) {
+      calls.push({ query, selector, view, selectors });
+      return { title: '文章', url: 'https://example.com/a', elements: [
+        { name: '主标题' }, { name: '第一节' }, { name: '第二节' },
+      ], matches: [[0], [1, 2], []] };
+    },
+  };
+  const { inspectPage } = createPageTools(null, null, false, { session });
+  assert.deepEqual(await inspectPage.execute({ script, view: 'read', query: '' }, {}), {
+    result: { title: '文章', url: 'https://example.com/a', h1: ['主标题'], h2: ['第一节', '第二节'] },
+  });
+  assert.deepEqual(calls, [{ query: '', selector: undefined, view: 'read', selectors: ['h1', 'h2', 'meta'] }]);
+});
+
+test('document selectors reuse fixed snapshot groups, never a live document', async () => {
+  const calls = [];
+  const session = {
+    target: () => null,
+    async inspect(_query, _selector, _signal, _view, selectors, elementText) {
+      assert.equal(elementText, true);
+      calls.push(selectors);
+      return { url: 'https://example.org/page', elements: [
+        { tag: 'h2', name: '辅助标签', innerText: '简介' }, { tag: 'h2', innerText: '正文' },
+      ], matches: [[0, 1], []] };
+    },
+  };
+  const { inspectPage } = createPageTools(null, null, false, { session });
+  const script = `const rows = Array.from(document.querySelectorAll("h2"));
+    return {first:document.querySelector("h2")?.innerText, headings:rows.map(x=>x.textContent),
+      count:page.select("h2").length, missing:document.querySelector(".missing"), url:document.URL}`;
+  assert.deepEqual(await inspectPage.execute({ script }, {}), { result: {
+    first: '简介', headings: ['简介', '正文'], count: 2, missing: null, url: 'https://example.org/page',
+  } });
+  assert.deepEqual(calls, [['h2', '.missing']]);
+  for (const invalid of ['return document.cookie', 'return location.search', 'document.title="changed"; return 1',
+    'return document.querySelector(page.title)', 'return document.querySelectorAll("h2", "h3")',
+    'return document.createElement("div")', 'const el = document.querySelector("h2"); el.name="x";return el',
+    'const out = {};out.__proto__ = {};return out', 'page.title = "changed"; return page',
+    'return fetch("https://example.org")']) {
+    assert.ok((await inspectPage.execute({ script: invalid }, {})).error, invalid);
+  }
+  assert.equal(calls.length, 1);
+});
+
+test('local projections cannot mutate rows, access the host, escape limits or expose executable methods', () => {
+  const row = Object.freeze({ name: '摘要', tag: 'h2', innerText: '正文' });
+  const page = Object.freeze({ elements: Object.freeze([row]) });
+  const query = (script) => querySnapshot(script, page, [[0]]);
+  assert.deepEqual(query('return [...document.querySelectorAll("h2")].map(x=>x.textContent)'), { result: ['正文'] });
+  assert.deepEqual(query('const o={}; o.first=page.elements[0]; o.title=o.first.name; return o.title'), { result: '摘要' });
+  for (const script of ['return document', 'return location', 'return window.document.title', 'return globalThis.location',
+    'return document["cookie"]', 'return document.querySelector("h2").innerHTML',
+    'return page.elements[0].value', 'return page.elements.map.constructor', 'return page.elements.map',
+    'const a=page.elements[0]; a.name="x"; return a', 'const o={};o.x=page;o.x.url="x";return o',
+    'const o={};o.self=o;return o', 'const o={};o.constructor=1;return o',
+    'const o={};o[page.title]=1;return o', 'return page.elements.map(x=>x.name="x")',
+    'return document.querySelector("h2").click()', 'return Array.from(document)']) {
+    assert.ok(query(script).error, script);
+  }
+  assert.equal(row.name, '摘要');
+});
+
 test('local JS projects only requested fields, bounds work, and has no host or DOM access', () => {
   const data = { elements: [{ name: 'a', count: 2 }, { name: 'b', count: 3 }], title: 'not requested' };
   const copy = JSON.stringify(data);
@@ -911,4 +984,140 @@ test('agent and search choices follow each profile, thinking follows the model',
   assert.equal(readChoice(keys('p1', 'm1').effort), 'high');
   assert.notEqual(readChoice(keys('p1', 'm2').effort), 'high');
   assert.notEqual(readChoice(keys('p2', 'm1').agent), 'true');
+});
+
+test('one program starts independent reads together, deduplicates and projects in declaration order', async () => {
+  const target = { tabId: 7, url: 'https://example.com/article', documentId: 'one' };
+  const pending = [];
+  const read = (view) => new Promise((resolve) => pending.push({ view, resolve }));
+  const session = { target: () => target, inspect: (_, __, ___, view) => read(view), inspectImages: () => read('images') };
+  const { inspectPage } = createPageTools(null, target, false, { session });
+  const script = `const [a,b,c]=await Promise.all([inspectPage({view:'controls',selector:'button'}),
+    inspectPage({view:'images'}),inspectPage({selector:'button',view:'controls'})]);
+    return {page:a.title, pictures:b.elements.map(x=>x.ref),total:c.elements.length}`;
+  const result = inspectPage.execute({ script }, {});
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(pending.map((item) => item.view), ['controls', 'images']);
+  pending[1].resolve({ elements: [{ ref: 'photo', name: 'local only' }], truncated: true });
+  pending[0].resolve({ title: '示例', elements: [{}], excerpt: 'not needed' });
+  assert.deepEqual(await result, { result: { page: '示例', pictures: ['photo'], total: 1 }, truncated: true });
+});
+
+test('programs refuse dynamic calls, writes, missing capabilities, stale targets and cancellation', async () => {
+  let target = { tabId: 7, url: 'https://example.com/article', documentId: 'one' };
+  let calls = 0;
+  const session = { target: () => target, inspect: async () => { calls++; return { error: '未找到' }; } };
+  const { inspectPage } = createPageTools(null, target, false, { session });
+  const run = (items, options = {}) => inspectPage.execute({
+    script: 'const rows=await Promise.all([' + items + ']);return rows.length',
+  }, options);
+  for (const item of ['fillPageFields({})', 'clickPageElement({})', 'fetch()', 'capturePageScreenshot()',
+    'inspectPage({script:"return 1"})', 'inspectPage({selector:x})', 'listPageScripts()', 'readPageScript({})',
+    'inspectPage({view:"bad"})', '...[]', Array(9).fill('inspectPage()').join(',')])
+    assert.ok((await run(item)).error, item);
+  assert.equal(calls, 0);
+  assert.match((await run('inspectPage()')).error, /第1项.*未找到/);
+  session.inspect = async () => { target = { ...target, documentId: 'two' }; return { elements: [] }; };
+  assert.match((await run('inspectPage()')).error, /切换/);
+  const controller = new AbortController();
+  session.inspect = async () => { controller.abort(); return { elements: [] }; };
+  await assert.rejects(run('inspectPage()', { abortSignal: controller.signal }), { name: 'AbortError' });
+});
+
+test('local programs share the normal current-site script readers and obey site changes', async (t) => {
+  const target = { tabId: 7, url: 'https://example.com/article', documentId: 'one' };
+  const previous = globalThis.chrome;
+  let mode = 'read';
+  globalThis.chrome = { storage: { local: { get: async () => ({ [sitePolicyKey]: { 'https://example.com': mode } }) } } };
+  t.after(() => { if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous; });
+  const id = crypto.randomUUID();
+  const draft = { id, name: '主题', origin: 'https://example.com', path: null, code };
+  const session = { target: () => target, inspect: async () => { mode = 'block'; return { title: '见不到' }; } };
+  const { inspectPage } = createPageTools(null, target, false, { session, drafts: new Map([[id, draft]]) });
+  const script = `const rows=await Promise.all([listPageScripts(),readPageScript({scriptId:"${id}"})]);
+    return [rows[0].drafts.length,rows[1].script.name]`;
+  assert.deepEqual(await inspectPage.execute({ script, include: 'scripts' }, {}), { result: [1, '主题'] });
+  assert.ok((await inspectPage.execute({ script: 'const a=await Promise.all([inspectPage()]);return a' }, {})).error);
+  assert.ok((await inspectPage.execute({ script }, {})).error);
+});
+
+test('a form program resolves more than twelve fields into one concrete approval without storing values', async () => {
+  const target = { tabId: 7, url: 'https://example.com/form', documentId: 'one' };
+  const elements = Array.from({ length: 16 }, (_, i) => ({ ref: crypto.randomUUID(), name: '选项' + i, field: 'checkbox' }));
+  let approvals = 0, writes = 0;
+  const session = { target: () => target, observedSelector: (ref) => ref,
+    inspect: async (_query, _selector, _signal, view) => {
+      assert.equal(view, 'form');
+      return { elements, excerpt: 'inaccessible' };
+    },
+    checkFields: async () => { approvals++; return { status: 'verified' }; },
+    fill: async ({ fields }) => { writes++; return { status: 'verified', applied: fields.length }; },
+  };
+  const { fillPageFields } = createPageTools(null, target, false, { session });
+  const script = 'return page.elements.map(f=>({name:f.name,ref:f.ref,value:true}))';
+  const input = await fillPageFields.inputSchema.parseAsync({ script });
+  assert.deepEqual(input.fields, elements.map(({ name, ref }) => ({ name, ref, value: true })));
+  const options = { toolCallId: 'one', messages: [] };
+  assert.equal(await fillPageFields.needsApproval(input, options), true);
+  assert.equal(approvals, 1);
+  assert.equal(writes, 0);
+  const output = await fillPageFields.execute(input, options);
+  assert.equal(output.applied, 16);
+  assert.equal(writes, 1);
+  const data = transcript([{ role: 'assistant', id: 'a', parts: [
+    { type: 'tool-fillPageFields', toolCallId: 'one', state: 'output-available', input, output },
+  ] }]);
+  const step = data[0].metadata.browserSteps[0];
+  assert.equal(JSON.parse(step.parameters).fields.length, 16);
+  assert.doesNotMatch(step.parameters, /true|page.elements/);
+  assert.equal(step.code, undefined);
+});
+
+test('a form program must identify every field uniquely and cannot run nested tools or read unrelated data', async (t) => {
+  const target = { tabId: 7, url: 'https://example.com/form', documentId: 'one' };
+  const first = { ref: crypto.randomUUID(), name: '姓名', field: 'text' };
+  const second = { ref: crypto.randomUUID(), name: '订阅', field: 'checkbox' };
+  const snapshot = { elements: [first, second], excerpt: 'private' };
+  let reads = 0;
+  const session = { target: () => target, inspect: async () => { reads++; return snapshot; } };
+  const schema = createPageTools(null, target, false, { session }).fillPageFields.inputSchema;
+  const script = 'return {"姓名":"示例","订阅":false}';
+  const fields = [{ ref: first.ref, name: first.name, value: '示例' }, { ref: second.ref, name: second.name, value: false }];
+  const previous = globalThis.chrome;
+  let mode = 'read';
+  globalThis.chrome = { storage: { local: { get: async () => ({ [sitePolicyKey]: { 'https://example.com': mode } }) } } };
+  t.after(() => { if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous; });
+  assert.equal((await schema.safeParseAsync({ script })).success, false);
+  assert.equal(reads, 0);
+  mode = 'ask';
+  assert.deepEqual(await schema.parseAsync({ script }), { fields });
+  assert.deepEqual(await schema.parseAsync({ fields }), { fields });
+  assert.equal(reads, 1);
+  for (const input of [{ script, fields }, { fields: [fields[0], fields[0]] }, { script: 'return {"没有此项":"x"}' },
+    { script: 'return {姓名:page.excerpt,订阅:true}' }, { script: 'return {姓名:"x",姓名:"y"}' },
+    { script: 'return submitPageForm()' }, { script: 'const x=await Promise.all([inspectPage()]);return x' }])
+    assert.equal((await schema.safeParseAsync(input)).success, false, JSON.stringify(input));
+  snapshot.truncated = true;
+  assert.equal((await schema.safeParseAsync({ script })).success, false);
+  snapshot.truncated = false;
+  snapshot.elements.push({ ...first, ref: crypto.randomUUID() });
+  assert.equal((await schema.safeParseAsync({ script })).success, false);
+});
+
+test('form programs match enabled option labels, reject ambiguities and keep errors private', async () => {
+  const target = { tabId: 8, url: 'https://example.com/form', documentId: 'one' };
+  const ref = crypto.randomUUID();
+  const options = [{ name: '杭州', value: 'hz' }, { name: '成都', value: 'cd', disabled: true }];
+  const session = { target: () => target, inspect: async () => ({ elements: [{ name: '城市', ref, field: 'select', options }] }) };
+  const schema = createPageTools(null, target, false, { session }).fillPageFields.inputSchema;
+  const parse = (value) => schema.safeParseAsync({ script: 'return {城市:' + JSON.stringify(value) + '}' });
+  assert.deepEqual((await parse('杭州')).data, { fields: [{ name: '城市', ref, value: 'hz' }] });
+  assert.equal((await parse('cd')).success, false);
+  assert.equal((await parse(['杭州'])).success, false);
+  options.push({ name: '杭州', value: 'duplicate' });
+  assert.equal((await parse('杭州')).success, false);
+  const error = { type: 'tool-fillPageFields', toolCallId: 'invalid', state: 'output-error',
+    input: { script: 'return {城市:"private"}' }, errorText: 'Invalid input: private' };
+  const history = transcript([{ role: 'assistant', id: 'error', parts: [error] }]);
+  assert.doesNotMatch(JSON.stringify(history), /private/);
 });

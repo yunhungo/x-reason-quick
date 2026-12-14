@@ -142,7 +142,7 @@ function parameters(source: Record<string, unknown>) {
   for (const key of ['fullPage', 'accept', 'tabId']) {
     if (typeof source[key] === 'boolean' || typeof source[key] === 'number') safe[key] = source[key];
   }
-  if (Array.isArray(source.fields)) safe.fields = source.fields.slice(0, 12).map((field) => ({
+  if (Array.isArray(source.fields)) safe.fields = source.fields.map((field) => ({
     name: shape(field).name, value: '[输入值已隐藏]',
   }));
   if (source.values && typeof source.values === 'object') safe.values = '[输入值已隐藏]';
@@ -168,7 +168,10 @@ export function browserTrace(parts: WorkspaceMessage['parts'], positions: readon
     if (!live && !settled) return [];
     const tool = part.type.slice(5);
     const input = shape('input' in part ? part.input : undefined);
-    const rawOutput = part.state === 'output-error' ? { error: part.errorText } : 'output' in part ? part.output : undefined;
+    // SDK validation errors may echo the original program and all its values.
+    const rawOutput = part.state === 'output-error'
+      ? { error: tool === 'fillPageFields' ? '表单填写失败，请检查字段和选项。' : part.errorText }
+      : 'output' in part ? part.output : undefined;
     const output = shape(rawOutput);
     const denied = part.state === 'output-denied' || (output.status === 'skipped' && !output.detail);
     const state = denied ? 'denied' : part.state === 'output-error' || output.error || output.status === 'blocked' || output.status === 'skipped' ? 'failure'

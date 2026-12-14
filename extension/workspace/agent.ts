@@ -288,12 +288,22 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
         }).sendMessages({ ...messageOptions, messages });
         // Some SDK transport failures reject a stream read instead of emitting an error part.
         const reader = stream.getReader();
+        const resolvedForms = new Set<string>();
         return new ReadableStream({
           async pull(controller) {
             try {
               const result = await reader.read();
-              if (!result.done) controller.enqueue(result.value);
-              else {
+              if (!result.done) {
+                const chunk = result.value;
+                if (chunk.type === 'tool-input-available' && chunk.toolName === 'fillPageFields')
+                  resolvedForms.add(chunk.toolCallId);
+                // The reviewed fields are themselves valid SDK input. Revalidate those exact
+                // refs and values on resume, never re-run a program against a different DOM.
+                if (chunk.type === 'tool-approval-request' && resolvedForms.has(chunk.toolCallId)) {
+                  const { inputSchemaInput: _program, ...approval } = chunk;
+                  controller.enqueue(approval);
+                } else controller.enqueue(chunk);
+              } else {
                 reader.releaseLock();
                 controller.close();
               }
