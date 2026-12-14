@@ -52,3 +52,12 @@ test('stream errors are validated and opaque failures do not expose payloads or 
     assert.doesNotMatch(requestError(error, connection), /secret marker|example\.org/);
   }
 });
+
+test('connection failures display only the configured HTTP host', () => {
+  const baseURL = 'https://example.org:8443/private/path?key=secret';
+  assert.equal(requestError(new TypeError('Failed to fetch'), connection, baseURL),
+    '未收到 example.org:8443 的 API 响应。');
+  assert.equal(requestError(apiError(undefined, 'secret marker'), connection, baseURL),
+    '未收到 example.org:8443 的 API 响应。');
+  assert.match(requestError(apiError(401, 'secret marker'), connection, baseURL), /API Key.*HTTP 401/);
+});

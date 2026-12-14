@@ -22,7 +22,19 @@ function invalidResponse(error: unknown) {
   return JSONParseError.isInstance(error) || InvalidResponseDataError.isInstance(error) || TypeValidationError.isInstance(error);
 }
 
-export function requestError(error: unknown, { provider }: Connection) {
+function noApiResponse(baseURL?: string) {
+  if (baseURL) {
+    try {
+      const endpoint = new URL(baseURL);
+      if (/^https?:$/.test(endpoint.protocol)) return `未收到 ${endpoint.host} 的 API 响应。`;
+    } catch {
+      // Invalid addresses are handled separately in the connection settings.
+    }
+  }
+  return '无法连接到 API 服务，请检查网络或 API 地址。';
+}
+
+export function requestError(error: unknown, { provider }: Connection, baseURL?: string) {
   const api = APICallError.isInstance(error) ? error : undefined;
   // The Messages SDK serializes validation failures in the initial SSE frame as HTTP 500.
   const initialMessagesValidation = provider === 'anthropic' && api?.statusCode === 500 &&
@@ -68,7 +80,7 @@ export function requestError(error: unknown, { provider }: Connection) {
     if (api?.message === 'Failed to process successful response') return '回复传输中断了。';
   }
   if (error instanceof Error && /timeout|timed out/i.test(`${error.name} ${errorMessage}`)) return '服务响应超时，可以稍后重试。';
-  if ((api && !status) || (error instanceof TypeError && /failed to fetch|fetch failed|network/i.test(errorMessage))) return '无法连接到 API 服务，请检查网络或 API 地址。';
+  if ((api && !status) || (error instanceof TypeError && /failed to fetch|fetch failed|network/i.test(errorMessage))) return noApiResponse(baseURL);
   if (InvalidPromptError.isInstance(error) || MessageConversionError.isInstance(error)) return '本轮提问或附件无法转换为 API 请求。';
   if (EmptyResponseBodyError.isInstance(error)) return '服务返回了空回复。';
   return '请求失败，未取得明确的错误原因。';
