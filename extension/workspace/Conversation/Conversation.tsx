@@ -383,7 +383,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
     if (!source || !canUseWebAgent || browser.mode === 'block' || !connected || locked || sending.current) return;
     setAgentSource(source);
     transport.resumeBrowserTask(task);
-    void sendQuestion([{ type: 'text', text: '继续网页任务' }], { continueOn: source });
+    void sendQuestion([{ type: 'text', text: '继续' }], { continueOn: source });
   }
   const adapters = useMemo(() => ({
     attachments,
@@ -451,7 +451,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
     (incomplete === 'interrupted' ? '回复中断了。' : incomplete === 'filtered' ? '服务过滤了本轮回复。' : '');
   const task = browser.task;
   const handlingPage = pageTurn.current !== null && busy;
-  const recovery = busy ? undefined : recoverableTask(task, chat.messages[lastQuestionIndex]?.id, latest, Boolean(errorText));
+  const recovery = busy || saving && !errorText ? undefined : recoverableTask(task, chat.messages[lastQuestionIndex]?.id, latest, Boolean(errorText));
   const resumeReason = !connected ? '请先配置聊天。' : !canUseWebAgent ? '请关闭深度思考或切换模型。'
     : browser.mode === 'block' ? '请先在输入栏选择本站权限。' : '';
   const resumeHint = recovery && !useWebAgent && !resumeReason
@@ -490,20 +490,12 @@ export default function Conversation({ id, entry, connection, preferred, profile
     prompt = <ComposerPrompt className='conversation-error' alert actions={
       <button type='button' className='quiet-control' disabled={saving} onClick={() => void persist(chat.messages)}>重新保存</button>
     }>{saveError}</ComposerPrompt>;
-  } else if (errorText) {
+  } else if (errorText && !recovery) {
     prompt = <ComposerPrompt className='conversation-error' alert
-      actions={lastQuestionIndex >= 0 && recovery?.status !== 'limit' &&
-        <button type='button' className='quiet-control' disabled={locked || !connected || Boolean(recovery && resumeReason)}
-          onClick={() => recovery ? resumePageTask(recovery) : void retryQuestion()}>
-          {recovery ? '继续网页任务' : '重试'}
-        </button>}>
+      actions={lastQuestionIndex >= 0 && <button type='button' className='quiet-control' disabled={locked || !connected}
+        onClick={() => void retryQuestion()}>重试</button>}>
       {errorText}
-      {recovery?.status === 'limit' ? <p className='muted'>已达任务上限。请检查网页结果，再发起新任务。</p>
-        : recovery && (resumeReason || resumeHint) && <p className='muted'>{resumeReason || resumeHint}</p>}
     </ComposerPrompt>;
-  } else if (recovery) {
-    prompt = <BrowserTaskControls task={recovery} locked={locked || Boolean(resumeReason)}
-      hint={resumeReason || resumeHint} resume={resumePageTask} />;
   }
 
   const scriptMenu = scripts.url && <WebScriptsPopup key={scripts.url.href} url={scripts.url} toolbar={toolbarActions}
@@ -546,6 +538,8 @@ export default function Conversation({ id, entry, connection, preferred, profile
             onJumpQuote={jumpToQuote} scriptReference={attachedScript} onRemoveScriptReference={removeScriptReference}
             onModelChange={onModelChange} onEffortChange={setEffort} sessionUsage={sessionUsage} contextUsage={contextUsage} speed={speed} />
       }>
+            {recovery && !prompt && <BrowserTaskControls task={recovery} locked={locked || Boolean(resumeReason)}
+              error={errorText} hint={resumeReason || resumeHint} resume={resumePageTask} />}
             {!recovery && latest?.role === 'assistant' && (incomplete === 'length' || incomplete === 'stopped') && !errorText && !running && <button type='button'
               className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void sendQuestion([{ type: 'text', text: '继续回答' }])}>继续回答</button>}
             {!recovery && latest?.role === 'user' && latest.metadata?.createdAt && !saveError && !errorText && !running && !saving && !sending.current && <button type='button' className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void retryQuestion()}>重试</button>}

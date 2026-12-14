@@ -1,18 +1,26 @@
 /*
  * @created 2026-12-11
- * @description 在输入框上方提供网页任务恢复操作
+ * @description 将恢复操作作为本轮回复的一部分
  * @author yunhungo
  */
-.resume-task {
-  align-self: flex-end;
-  flex: none;
+.conversation-transcript > .browser-task-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--agent-xs);
+  margin-block-start: var(--agent-xs);
+  color: var(--ink-secondary);
   font-size: 13px;
-  font-weight: 550;
-  min-block-size: var(--agent-action);
-  padding: 6px var(--agent-lg);
-  border: 1px solid var(--line-strong);
-  border-radius: 99px;
-  background: var(--popover);
-  box-shadow: var(--composer-shadow);
-  &:hover:enabled { background: var(--surface-subtle); }
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+
+  [role='alert'] { color: var(--error); }
+  button {
+    color: var(--accent-text);
+    gap: var(--agent-xs);
+    font-weight: 550;
+    min-block-size: 30px;
+    padding: 0 var(--agent-sm);
+    .workspace-icon { inline-size: 14px; block-size: 14px; }
+  }
 }

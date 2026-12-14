@@ -155,11 +155,12 @@ test('each script decision has a single direct action and no nested editor, disc
   assert.doesNotMatch(save, /整个网站|仅本页|适用范围/);
 });
 
-test('a paused task without a warning is a single floating action', () => {
+test('a paused task presents a contextual resume action in its own turn', () => {
   const html = renderToStaticMarkup(createElement(BrowserTaskControls, {
     task: { status: 'paused', steps: [] }, locked: false, hint: '', resume() {},
   }));
-  assert.match(html, /^<button[^>]*>继续网页任务<\/button>$/);
+  assert.match(html, /browser-task-controls.*已暂停.*继续<\/button>/);
+  assert.doesNotMatch(html, /继续网页任务/);
 });
 
 test('the agent toggle and site permission have independent states even while the agent is off', () => {
