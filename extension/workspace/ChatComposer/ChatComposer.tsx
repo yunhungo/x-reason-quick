@@ -206,7 +206,7 @@ export const ChatComposer = memo(function ChatComposer({ profileId, profileName,
         <ThinkingControl profileId={profileId} connection={connection} levels={levels} effort={effort}
           disabled={locked || !connected} onChange={onEffortChange} />
         {connected && <SessionUsagePopover usage={sessionUsage} context={contextUsage} onOpenSettings={onSettings} />}
-        <StreamSpeedPopover speed={speed} compact={agentEnabled} />
+        <StreamSpeedPopover speed={speed} />
         <div className='composer-actions'>
           {!singleModelInHeader && <ModelMenu connection={connection} preferred={preferred} catalog={catalog} disabled={locked}
             canAccelerate={canAccelerate} serviceTier={serviceTier} onServiceTierChange={onServiceTierChange}

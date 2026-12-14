@@ -5,6 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { sourceAlias } from '../source-alias.mjs';
 
@@ -16,6 +19,7 @@ const { createStreamSpeed, estimateStreamTokens, maxSpeedPoints, summarizeSpeedH
 const { monotoneSegments, plot, speedGeometry } =
   await server.ssrLoadModule('/extension/workspace/StreamSpeedPopover/stream-speed-curve.ts');
 const { messageMetadata } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
+const { ChatComposer } = await server.ssrLoadModule('/extension/workspace/ChatComposer/ChatComposer.tsx');
 
 function fakeClock() {
   let now = 0;
@@ -39,6 +43,33 @@ function fakeClock() {
     },
   };
 }
+
+test('the composer keeps the same speed label with Agent on or off, including restored answers', () => {
+  const connection = { provider: 'deepseek', model: 'deepseek-flash' };
+  function Fixture({ speed, agentEnabled }) {
+    const runtime = useExternalStoreRuntime({ messages: [], convertMessage: (message) => message });
+    return createElement(AssistantRuntimeProvider, { runtime }, createElement(ChatComposer, {
+      connection, preferred: connection, catalog: [], profileId: 'test', connected: true,
+      levels: ['off', 'high'], effort: 'high', quotes: [], scripts: [], canSearch: true,
+      agentBound: true, agentSupported: true, agentHost: 'https://example.org', agentMode: 'ask', agentEnabled,
+      sessionUsage: { models: [] }, contextUsage: { used: 100, limit: 10000 }, speed,
+    }));
+  }
+  const clock = fakeClock();
+  for (const agentEnabled of [true, false]) {
+    const speed = createStreamSpeed([], clock);
+    const render = () => renderToStaticMarkup(createElement(Fixture, { speed, agentEnabled }));
+    assert.doesNotMatch(render(), /stream-speed-trigger/);
+    speed.setHistory([{ outputTokens: 570, generationMs: 2000 }]);
+    assert.match(render(), /生成速度 · 285 tps/);
+    const run = speed.begin();
+    assert.match(render(), /生成速度 · 等待首字/);
+    run.delta('回复');
+    clock.advance(200);
+    run.finish(30);
+    assert.match(render(), /生成速度 · 150 tps/);
+  }
+});
 
 test('token estimates account for ASCII, punctuation, CJK and surrogate pairs', () => {
   assert.equal(estimateStreamTokens(''), 0);
