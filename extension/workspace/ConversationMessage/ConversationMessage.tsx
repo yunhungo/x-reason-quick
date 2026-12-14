@@ -18,6 +18,8 @@ import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon
 import type { MessageMetadata, MessageQuote } from '@/extension/workspace/conversation-history';
 import type { ModelPricing } from '@/extension/workspace/pricing';
 import { validatedSearchSteps } from '@/extension/workspace/search-activity';
+import type { SearchActivityStep } from '@/extension/workspace/search-activity';
+import { searchTracePart } from '@/extension/workspace/search-timeline';
 import { citationAnchorsSchema } from '@/extension/workspace/citation-anchors';
 import { createCitationSelector } from './message-citation-sources';
 import { MessageCitations } from './MessageCitations';
@@ -44,6 +46,8 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   const browserSteps = useAuiState((s) => role === 'assistant' ? s.message.metadata.custom.browserSteps as BrowserSteps | undefined : undefined);
   const createdAt = useAuiState((s) => s.message.metadata.custom.createdAt);
   const searchUnavailable = useAuiState((s) => s.message.metadata.custom.searchUnavailable === true);
+  const searchWithoutSteps = useAuiState((s) => s.message.metadata.custom.searchRequested === true &&
+    !validatedSearchSteps(s.message.metadata.custom.searchSteps)?.length);
   const contextStart = useAuiState((s) => s.message.metadata.custom.contextStart === true);
   const outcome = useAuiState((s) => s.message.metadata.custom.outcome);
   const noSearchSources = useAuiState((s) => s.message.metadata.custom.searchRequested === true &&
@@ -63,9 +67,11 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   const [selectCitations] = useState(createCitationSelector);
   const citations = useAuiState((s) => selectCitations(s.message.content));
   const body = <div className='message-body'>
-      {!user && <MessageSearchActivity />}
       <MessagePrimitive.Parts>
       {({ part }) => {
+        if (!user && part.type === 'data' && part.name === searchTracePart) {
+          return <MessageSearchActivity key={part.id} steps={part.data as SearchActivityStep[]} />;
+        }
         if (part.type === 'data' && part.name === browserTracePart) {
           return <BrowserTrace items={part.data as BrowserSteps} drafts={pageScripts} />;
         }
@@ -79,6 +85,7 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
           citationAnchors={anchors === undefined ? undefined : citationAnchorsSchema.safeParse(anchors).data} />;
       }}
     </MessagePrimitive.Parts>
+    {!user && searchWithoutSteps && <MessageSearchActivity />}
   </div>;
 
   return <MessagePrimitive.Root className='conversation-message' role='group' aria-label={user ? '你' : '助手'}

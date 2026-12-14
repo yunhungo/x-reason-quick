@@ -18,6 +18,10 @@ const sourceSchema = z.object({ url: searchURLSchema, title: title.optional(), s
 
 export const searchActivityStepSchema = z.object({
   id: z.string().min(1).max(160),
+  anchor: z.object({
+    offset: z.number().int().nonnegative(),
+    afterTool: z.string().max(160).optional(),
+  }).optional().catch(undefined),
   kind: kinds,
   status: statuses,
   queries: z.array(query).max(maxQueries).optional(),
@@ -29,7 +33,7 @@ export const searchActivityStepSchema = z.object({
 export const searchStepsSchema = z.array(searchActivityStepSchema).max(maxSteps).optional().catch(undefined);
 export type SearchActivityStep = z.infer<typeof searchActivityStepSchema>;
 export type SearchSource = z.infer<typeof sourceSchema>;
-export type SearchActivityUpdate = Omit<SearchActivityStep, 'kind'> & { kind?: SearchActivityStep['kind'] };
+export type SearchActivityUpdate = Omit<SearchActivityStep, 'kind' | 'anchor'> & { kind?: SearchActivityStep['kind'] };
 
 const validatedSteps = new WeakMap<object, SearchActivityStep[] | undefined>();
 
@@ -121,16 +125,20 @@ export function searchActivityUpdate(id: unknown, status: SearchActivityStep['st
 }
 
 export class SearchActivityBatch {
-  constructor(readonly updates: SearchActivityUpdate[]) {}
+  constructor(readonly updates: SearchActivityUpdate[], readonly recap = false) {}
 }
 
-export function createSearchActivity(initial?: SearchActivityStep[]) {
+export function createSearchActivity(initial?: SearchActivityStep[], locate?: () => SearchActivityStep['anchor']) {
   let snapshot = validatedSearchSteps(initial) ?? [];
   let pending = snapshot.some((step) => step.status === 'running');
   return {
     get steps() { return snapshot; },
-    apply(updates: readonly SearchActivityUpdate[]) {
+    apply(updates: readonly SearchActivityUpdate[], recap = false) {
       let next = snapshot;
+      // Final provider snapshots can include extra results for an already
+      // displayed batch. Their delivery time is not a new search start.
+      const last = snapshot.at(-1);
+      const batchAnchor = recap && last && updates.some((item) => item.id === last.id) ? last.anchor : undefined;
       for (const update of updates) {
         const index = next.findIndex((step) => step.id === update.id);
         const previous = next[index];
@@ -139,6 +147,8 @@ export function createSearchActivity(initial?: SearchActivityStep[]) {
         const sources = update.sources && previous?.sources ? mergeSearchSources([...previous.sources, ...update.sources])
           : update.sources ?? previous?.sources;
         const step: SearchActivityStep = { ...previous, ...update, kind: update.kind ?? previous?.kind ?? 'search', status, sources };
+        // A late result or a provider's final recap updates the first occurrence in place.
+        if (!previous && locate) step.anchor = batchAnchor ?? locate();
         if (previous && JSON.stringify(previous) === JSON.stringify(step)) continue;
         if (next === snapshot) next = [...snapshot];
         if (index < 0) next.push(step);

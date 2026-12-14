@@ -8,6 +8,7 @@ import type { WorkspaceMessage } from './agent';
 import { historyPart, messageMetadata, settleStoredSearch } from './conversation-history';
 import type { HistoryMessage } from './conversation-history';
 import { hasSearchActivity } from './search-activity';
+import { insertSearchSteps } from './search-timeline';
 import { sdkCitationAnchors } from './citation-anchors';
 import { scriptDraftSchema } from '@/extension/web-agent/script-contract';
 import { pendingScriptActions } from './script-tool-actions';
@@ -162,7 +163,8 @@ export function toThreadMessage({ id, role, parts, metadata }: HistoryMessage): 
     }
   });
   appendSteps(parts.length);
-  return { id, role, content, attachments, createdAt: metadata?.createdAt ? new Date(metadata.createdAt) : undefined,
+  return { id, role, content: role === 'assistant' ? insertSearchSteps(content, metadata?.searchSteps) : content,
+    attachments, createdAt: metadata?.createdAt ? new Date(metadata.createdAt) : undefined,
     metadata: { custom: metadata } };
 }
 

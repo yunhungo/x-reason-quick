@@ -28,7 +28,7 @@ const { thinkingLabel, thinkingLevels, supportsFastMode } = await server.ssrLoad
 const { supportsPageSelection } = await server.ssrLoadModule('/extension/workspace/provider-capabilities.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createTranscript, retryQuestionMessages, transcript, toThreadMessage } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
-const { MessageSearchActivity } = await server.ssrLoadModule('/extension/workspace/MessageSearchActivity/MessageSearchActivity.tsx');
+const { ConversationMessage } = await server.ssrLoadModule('/extension/workspace/ConversationMessage/ConversationMessage.tsx');
 const { Thread } = await server.ssrLoadModule('/extension/workspace/Thread/Thread.tsx');
 
 function SearchView({ chat, visible }) {
@@ -36,7 +36,8 @@ function SearchView({ chat, visible }) {
   const runtime = useExternalStoreRuntime({ messages: visible(messages), convertMessage: toThreadMessage,
     isRunning: status === 'submitted' || status === 'streaming' });
   return createElement(AssistantRuntimeProvider, { runtime }, createElement(ThreadPrimitive.Messages, {
-    children: ({ message }) => message.role === 'assistant' ? createElement(MessageSearchActivity) : null,
+    children: ({ message }) => message.role === 'assistant'
+      ? createElement(ConversationMessage, { role: 'assistant', pricing: {}, onOpenSettings() {} }) : null,
   }));
 }
 
@@ -661,6 +662,39 @@ async function searchChunks(transport, messages = [{ id: 'query', role: 'user', 
   for await (const chunk of stream) chunks.push(chunk);
   return chunks;
 }
+
+test('search follows the streamed reasoning, merges adjacent steps, and settles without waiting for the answer', async (t) => {
+  fixtureStorage(t, { id: flash.keyId, ...flash.connection, baseURL: flash.baseURL, secret: 'fixture-key' });
+  const event = (id, type) => ({ choices: [{ index: 0, delta: null, server_tool_event: { step: 0, type,
+    call: { id, type: 'deepseek_web_search', action: { type: 'search', query: id } } } }] });
+  const reasoning = (reasoning_content) => ({ choices: [{ index: 0, delta: { reasoning_content } }] });
+  t.mock.method(globalThis, 'fetch', async () => responseStream([
+    reasoning('先核对📌'), event('第一项', 'call_started'), event('第一项', 'call_completed'),
+    event('第二项', 'call_started'), event('第二项', 'call_completed'),
+    reasoning('再复核'), event('第三项', 'call_started'), reasoning('整理结果'),
+    event('第三项', 'call_completed'), { choices: [{ index: 0, delta: { content: '最终答复' }, finish_reason: 'stop' }] },
+  ]));
+  const chat = new Chat({ transport: createTransport(() => ({ ...flash, effort: 'high' })) });
+  const visible = createTranscript();
+  let live;
+  const unsubscribe = chat['~registerMessagesCallback'](() => {
+    if (chat.messages.at(-1)?.metadata?.searchSteps?.at(-1)?.status === 'running' &&
+        chat.messages.at(-1).metadata.searchSteps.length === 3)
+      live = renderToStaticMarkup(createElement(SearchView, { chat, visible }));
+  });
+  t.after(unsubscribe);
+  await chat.sendMessage({ text: '查证' });
+  assert.equal(chat.status, 'ready');
+  assert.match(live, /message-reasoning.*?message-search-activity"><summary title="已搜索 2 次.*?message-reasoning.*?message-search-activity" open="" data-live="true"/s);
+  const final = renderToStaticMarkup(createElement(SearchView, { chat, visible }));
+  assert.equal(final.match(/class="message-search-activity"/g)?.length, 2);
+  assert.doesNotMatch(final, /message-search-activity" open/);
+  const order = (message) => toThreadMessage(message).content.map((part) =>
+    part.type === 'data' ? part.data.map(({ id }) => id) : part.text);
+  const expected = ['先核对📌', ['第一项', '第二项'], '再复核', ['第三项'], '整理结果', '最终答复'];
+  assert.deepEqual(order(visible(chat.messages).at(-1)), expected);
+  assert.deepEqual(order(JSON.parse(JSON.stringify(transcript(chat.messages))).at(-1)), expected);
+});
 
 test('DeepSeek streams each search, page and find event before text, then reconciles only changed steps', async (t) => {
   fixtureStorage(t, { id: flash.keyId, ...flash.connection, baseURL: flash.baseURL, secret: 'fixture-key' });

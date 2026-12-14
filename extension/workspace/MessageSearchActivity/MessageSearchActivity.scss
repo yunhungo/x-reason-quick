@@ -5,15 +5,17 @@
  */
 .message-search-activity {
   min-inline-size: 0;
-  margin-block-end: 8px;
+  margin-block-end: var(--agent-sm);
   color: var(--ink-secondary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 
-  &:has(+ :is(.message-search-activity, .message-reasoning)) { margin-block-end: 2px; }
+  &:has(+ :is(.message-search-activity, .message-reasoning, .browser-trace)) { margin-block-end: 2px; }
+  &:last-child { margin-block-end: 0; }
 
   summary {
     display: flex;
+    overflow: clip;
     align-items: center;
     gap: var(--agent-sm);
     inline-size: 100%;
@@ -45,7 +47,6 @@
 .search-activity-body {
   max-block-size: min(16rem, 40vh);
   overflow: auto;
-  overscroll-behavior: contain;
   scrollbar-width: thin;
   margin-block: 3px 9px;
   padding-inline: 15px 4px;
@@ -122,6 +123,7 @@
   .message-search-activity[open]::details-content { block-size: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .message-search-activity summary, .message-search-activity summary .workspace-icon,
+  .message-search-activity summary, .message-search-activity summary .workspace-icon:last-child,
+  .message-search-activity[data-live] summary > .workspace-icon:first-child,
   .message-search-activity::details-content { animation: none; transition: none; }
 }

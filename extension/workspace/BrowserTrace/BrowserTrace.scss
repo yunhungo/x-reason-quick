@@ -16,8 +16,8 @@
   > li + li { margin-block-start: 2px; }
   > li:has(.page-script-cards) { margin-block: 6px; }
   .page-script-cards { margin-block: 0; }
-  .message-reasoning + &, & + & { margin-block-start: 2px; }
-  &:has(+ :is(.message-reasoning, .browser-trace)) { margin-block-end: 2px; }
+  :is(.message-reasoning, .message-search-activity) + &, & + & { margin-block-start: 2px; }
+  &:has(+ :is(.message-reasoning, .message-search-activity, .browser-trace)) { margin-block-end: 2px; }
   &:first-child { margin-block-start: 0; }
   &:last-child { margin-block-end: 0; }
 }

@@ -4,9 +4,10 @@
  * @author yunhungo
  */
 import { useAuiState } from '@assistant-ui/react';
-import { memo, useMemo, useState } from 'react';
+import { memo, useMemo } from 'react';
+import { useStreamingDetails } from '@/extension/workspace/Thread/use-streaming-details';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
-import { mergeSearchSources, searchHostname, validatedSearchSteps } from '@/extension/workspace/search-activity';
+import { mergeSearchSources, searchHostname } from '@/extension/workspace/search-activity';
 import type { SearchActivityStep } from '@/extension/workspace/search-activity';
 import './MessageSearchActivity.scss';
 
@@ -24,12 +25,8 @@ function activeLabel(step: SearchActivityStep) {
   return '正在联网检索';
 }
 
-export const MessageSearchActivity = memo(function MessageSearchActivity() {
-  const steps = useAuiState((s) => validatedSearchSteps(s.message.metadata.custom.searchSteps)) ?? emptySteps;
-  const reportedSearch = useAuiState((s) => s.message.metadata.custom.searchRequested === true);
+export const MessageSearchActivity = memo(function MessageSearchActivity({ steps = emptySteps }: { steps?: readonly SearchActivityStep[] }) {
   const running = useAuiState((s) => s.message.status?.type === 'running');
-  const hasAnswer = useAuiState((s) => s.message.content.some((part) => part.type === 'text' && Boolean(part.text.trim())));
-  const [manualOpen, setManualOpen] = useState<boolean>();
   const { sources, summary, current } = useMemo(() => {
     const sources = mergeSearchSources(steps.flatMap((step) => step.sources ?? []), Number.POSITIVE_INFINITY);
     const completed = steps.filter((step) => step.status === 'completed');
@@ -45,12 +42,11 @@ export const MessageSearchActivity = memo(function MessageSearchActivity() {
     for (const step of steps) if (step.status === 'running') current = step;
     return { sources, summary, current };
   }, [steps]);
-  if (!reportedSearch && !steps.length) return null;
   const active = running && current !== undefined;
-  const open = manualOpen ?? (running && steps.length > 0 && (active || !hasAnswer));
+  const { ref, open, toggle } = useStreamingDetails(active);
   const label = running && current ? activeLabel(current) : summary;
-  return <details className='message-search-activity' open={open} data-live={active || undefined}>
-    <summary title={label} onClick={(event) => { event.preventDefault(); setManualOpen(!open); }}>
+  return <details className='message-search-activity' ref={ref} open={open} data-live={active || undefined}>
+    <summary title={label} onClick={toggle}>
       <WorkspaceIcon name='globe' />
       <span role={active ? 'status' : undefined}>{label}</span>
       <WorkspaceIcon name='chevron-down' />

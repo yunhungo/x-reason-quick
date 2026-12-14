@@ -204,7 +204,7 @@ export const chatCitations: LanguageModelMiddleware = {
             if (update) updates.push(update);
           }
         }
-        if (updates.length) controller.enqueue({ type: 'raw', rawValue: new SearchActivityBatch(updates) });
+        if (updates.length) controller.enqueue({ type: 'raw', rawValue: new SearchActivityBatch(updates, !event) });
         for (const item of [...(delta?.annotations ?? []), ...(choice?.message?.annotations ?? [])]) {
           const link = citation.safeParse(item).data?.url_citation;
           if (!link) continue;

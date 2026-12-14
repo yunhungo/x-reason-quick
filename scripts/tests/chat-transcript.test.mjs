@@ -24,6 +24,7 @@ const { browserPayloadForDisplay, browserReadDetails, browserStepTarget } =
 const { historyPrefix, loadHistory, parseHistory, saveHistory } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const { createSearchActivity, searchActivityUpdate, searchStepsSchema } =
   await server.ssrLoadModule('/extension/workspace/search-activity.ts');
+const { createSearchCursor } = await server.ssrLoadModule('/extension/workspace/search-timeline.ts');
 
 function stored(messages) {
   const id = crypto.randomUUID();
@@ -350,6 +351,44 @@ test('live snapshots reuse validated search steps as the answer changes, then se
   assert.equal(parseHistory(historyPrefix + id, record).messages[0].metadata.searchSteps[0].status, 'failed');
   assert.deepEqual(stored([{ ...live, metadata: undefined, parts: [{ type: 'text', text: '旧回答' }] }])[0],
     { id: 'a1', role: 'assistant', parts: [{ type: 'text', text: '旧回答' }] });
+});
+
+test('search stays between browser actions across approvals, invisible citations and restored history', () => {
+  const read = (toolCallId) => ({ type: 'tool-inspectPage', state: 'output-available', toolCallId,
+    input: { view: 'read' }, output: { title: '材料' } });
+  const parts = [{ type: 'reasoning', text: '开始' }, { type: 'text', text: ' ' }, read('a')];
+  const cursor = createSearchCursor({ id: 'reply', role: 'assistant', parts });
+  const activity = createSearchActivity([], cursor.locate);
+  const search = (id) => searchActivityUpdate(id, 'completed', { type: 'search', query: id });
+  activity.apply([search('one')]);
+  parts.push({ type: 'source-url', sourceId: 'url', url: 'https://example.org' });
+  activity.apply([search('two')]);
+  cursor.tool('inspectPage', 'b');
+  parts.push(read('b'));
+  activity.apply([search('three')]);
+  cursor.tool('inspectPage', 'c');
+  parts.push(read('c'), { type: 'text', text: '结论' });
+  const reply = { id: 'reply', role: 'assistant', parts, metadata: { searchSteps: activity.steps } };
+  for (const message of [createTranscript()([reply])[0], stored([reply])[0]]) {
+    const { content } = toThreadMessage(message);
+    assert.deepEqual(content.map((part) => part.type === 'data' ? part.data.map(({ id }) => id) : part.text ?? part.type),
+      ['开始', ['a'], ['one', 'two'], 'source', ['b'], ['three'], ['c'], '结论']);
+    assert.deepEqual(message.parts.map(({ type }) => type), ['reasoning', 'source-url', 'text']);
+  }
+});
+
+test('old search summaries and malformed timing keep their steps without interrupting Markdown or citations', () => {
+  const text = '正文 [来源](https://example.org)';
+  const anchors = [{ offset: 2, url: 'https://example.org' }];
+  const search = { id: 'one', kind: 'search', status: 'completed' };
+  const reply = { id: 'history', role: 'assistant', metadata: { searchSteps: [search,
+    { ...search, id: 'two', anchor: { offset: -1 } }] }, parts: [
+    { type: 'reasoning', text: '准备' }, { type: 'text', text, providerMetadata: { dsquickCitations: { anchors } } },
+  ] };
+  const { content } = toThreadMessage(stored([reply])[0]);
+  assert.deepEqual(content.map((part) => part.type), ['reasoning', 'data', 'text']);
+  assert.deepEqual(content[1].data.map(({ id }) => id), ['one', 'two']);
+  assert.deepEqual(content[2], reply.parts[1]);
 });
 
 test('search history bounds steps, text and sources and rejects non-HTTP URLs', () => {

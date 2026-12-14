@@ -16,6 +16,7 @@ import { createAgent } from './tool-loop-agent';
 import type { RequestOptions, WorkspaceMessage } from './tool-loop-agent';
 import { createStreamSpeed, estimateStreamTokens } from './stream-speed';
 import { createSearchActivity, SearchActivityBatch, searchActivityUpdate, searchURLSchema } from './search-activity';
+import { createSearchCursor } from './search-timeline';
 import { responsesSearchStart } from './search-compatibility';
 import { createDeepSeekFileCache } from './deepseek-files';
 import { messageQuotesSchema } from './conversation-history';
@@ -174,8 +175,9 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
         const prior = browser && messageOptions.trigger !== 'regenerate-message' && previous?.role === 'assistant' &&
           previous.metadata?.model === options.connection.model && previous.metadata.provider === options.connection.provider
           ? previous.metadata : undefined;
-        const activity = createSearchActivity(messageOptions.trigger !== 'regenerate-message' && previous?.role === 'assistant'
-          ? previous.metadata?.searchSteps : undefined);
+        const resumed = messageOptions.trigger !== 'regenerate-message' && previous?.role === 'assistant' ? previous : undefined;
+        const cursor = webSearch ? createSearchCursor(resumed) : undefined;
+        const activity = createSearchActivity(resumed?.metadata?.searchSteps, cursor?.locate);
         let published = activity.steps;
         let reportedSearch = false;
         function activityMetadata(evidence = false) {
@@ -227,7 +229,11 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
               }
               return { ...reset, createdAt: startedAt, model, provider, effort: options.effort };
             }
+            if (part.type === 'text-start' || part.type === 'reasoning-start') cursor?.start();
+            if (part.type === 'tool-input-start') cursor?.tool(part.toolName, part.id);
+            if (part.type === 'tool-call') cursor?.tool(part.toolName, part.toolCallId);
             if (part.type === 'text-delta' || part.type === 'reasoning-delta') {
+              cursor?.delta(part.text);
               speedRun?.delta(part.text);
               generated += estimateStreamTokens(part.text);
               if (context && Date.now() - publishedAt >= 350) {
@@ -240,7 +246,7 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
               activity.finish();
             }
             if (webSearch && !unavailable && part.type === 'raw') {
-              if (part.rawValue instanceof SearchActivityBatch) activity.apply(part.rawValue.updates);
+              if (part.rawValue instanceof SearchActivityBatch) activity.apply(part.rawValue.updates, part.rawValue.recap);
               else if (options.connection.provider === 'openai') {
                 const update = responsesSearchStart(part.rawValue);
                 if (update) activity.apply([update]);
