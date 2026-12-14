@@ -8,7 +8,7 @@ import { apiProviders, presetModels } from './api-providers.js';
 export const modelIdPattern = /^[\w./:@+-]{1,200}$/;
 const effortLevels = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-/** @typedef {{id: string, label: string, levels: string[], levelsExplicitlyEmpty?: true, contextWindow?: number}} DiscoveredModel */
+/** @typedef {{id: string, label: string, levels: string[], levelsExplicitlyEmpty?: true, contextWindow?: number, maxTokens?: number}} DiscoveredModel */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
 function isRecord(value) {
@@ -43,8 +43,11 @@ export function readModelCatalog(value) {
     const window = item.context_length ?? item.context_window ?? item.max_input_tokens ?? item.inputTokenLimit;
     const contextWindow = typeof window === 'number' && Number.isSafeInteger(window) && window >= 2048 && window <= 100000000
       ? window : undefined;
+    const maxTokens = typeof item.max_tokens === 'number' && Number.isSafeInteger(item.max_tokens) && item.max_tokens > 0
+      ? item.max_tokens : undefined;
     models.set(item.id, { id: item.id, label: label || item.id, levels: [...new Set(validLevels)],
       ...(contextWindow && { contextWindow }),
+      ...(maxTokens && { maxTokens }),
       ...(Array.isArray(supported) && supported.length === 0 && { levelsExplicitlyEmpty: true }) });
     if (models.size >= 500) break;
   }

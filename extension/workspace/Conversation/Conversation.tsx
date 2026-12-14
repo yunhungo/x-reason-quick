@@ -170,8 +170,9 @@ export default function Conversation({ id, entry, connection, preferred, profile
   const onContext = useCallback((usage: ContextUsage) => setMeter({ model: connection.model, usage }), [connection.model]);
   const currentRequest = useMemo(() => ({
     contextWindow, onContext,
+    declaredMaxTokens: profile.catalog.find(({ id }) => id === connection.model)?.maxTokens,
     connection, source, effort, serviceTier, webSearch, useWebAgent, usePageSelection: false, keyId: profile.id, baseURL: profile.baseURL,
-  }), [connection, source, effort, serviceTier, webSearch, useWebAgent, profile.id, profile.baseURL, contextWindow, onContext]);
+  }), [connection, source, effort, serviceTier, webSearch, useWebAgent, profile.id, profile.baseURL, profile.catalog, contextWindow, onContext]);
   const request = useRef(currentRequest);
   useLayoutEffect(() => { request.current = currentRequest; }, [currentRequest]);
   const [{ transport, speed }] = useState(() => {

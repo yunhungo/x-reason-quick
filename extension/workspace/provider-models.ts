@@ -17,7 +17,7 @@ import { tokenCount } from './request-usage';
 import { chatCitations, deepSeekWebTools } from './search-compatibility';
 import { createDeepSeekFileCache, deepSeekFilesFetch } from './deepseek-files';
 import { anthropicSearch } from './anthropic-search';
-import { adaptSearchFetch, deepSeekChatStream, deepSeekMessagesStream } from './search-event-stream';
+import { adaptSearchFetch, deepSeekChatStream, deepSeekMessagesStream, eventObject } from './search-event-stream';
 
 export type ModelOptions = {
   connection: Connection;
@@ -25,6 +25,7 @@ export type ModelOptions = {
   effort: ThinkingLevel;
   serviceTier: ServiceTier;
   webSearch: boolean;
+  declaredMaxTokens?: number;
   deepSeekFileCache?: ReturnType<typeof createDeepSeekFileCache>;
 };
 
@@ -93,7 +94,7 @@ function createCompatibleModel({ connection, effort, serviceTier, webSearch }: M
       }
       return {
         ...body,
-        ...(usesOpenAIReasoning ? { max_completion_tokens: max_tokens } : { max_tokens }),
+        ...(max_tokens != null && (usesOpenAIReasoning ? { max_completion_tokens: max_tokens } : { max_tokens })),
         ...(search === 'request' ? { web_search_options: {} } : {}),
         ...(search === 'deepseek' ? { tools } : {}),
         ...(hasThinkingToggle ? { thinking: { type: thinking ? 'enabled' : 'disabled' } } : {}),
@@ -103,6 +104,21 @@ function createCompatibleModel({ connection, effort, serviceTier, webSearch }: M
     },
   }).chatModel(connection.model);
   return search ? wrapLanguageModel({ model, middleware: chatCitations }) : model;
+}
+
+// Messages usually requires a total including thinking. Prefer the service's
+// declared capacity over SDK guesses. DeepSeek explicitly supports omission.
+function messagesEndpoint({ baseURL, fetch }: ModelConfig, declared?: number): typeof globalThis.fetch {
+  const useDefault = new URL(baseURL).origin === 'https://api.deepseek.com';
+  if (!useDefault && !declared) return fetch;
+  return (input, init) => {
+    if (typeof init?.body !== 'string') return fetch(input, init);
+    const body = eventObject(JSON.parse(init.body));
+    if (!body || !('max_tokens' in body)) return fetch(input, init);
+    if (useDefault) delete body.max_tokens;
+    else body.max_tokens = declared;
+    return fetch(input, { ...init, body: JSON.stringify(body) });
+  };
 }
 
 const adapters = {
@@ -132,11 +148,12 @@ const adapters = {
       }
       return thinking ? { anthropic: thinking } : undefined;
     },
-    async createModel({ connection, webSearch }, config) {
+    async createModel({ connection, webSearch, declaredMaxTokens }, config) {
       const { createAnthropic } = await import('@ai-sdk/anthropic');
+      const messagesFetch = messagesEndpoint(config, declaredMaxTokens);
       const fetch = webSearch && isDeepSeekModel(connection.model)
-        ? adaptSearchFetch(config.fetch, deepSeekMessagesStream)
-        : config.fetch;
+        ? adaptSearchFetch(messagesFetch, deepSeekMessagesStream)
+        : messagesFetch;
       const model = createAnthropic({ ...config, fetch })(connection.model);
       return webSearch ? wrapLanguageModel({ model, middleware: anthropicSearch }) : model;
     },

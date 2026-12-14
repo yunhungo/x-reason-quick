@@ -199,6 +199,8 @@ test('Anthropic serializes DeepSeek effort and Claude thinking for the selected 
     const stream = await agent.stream({ prompt: '你好', onError() {} });
     await stream.consumeStream();
     assert.equal(request?.path, '/v1/messages');
+    assert.ok(request.max_tokens > 0, 'standard Messages endpoints require max_tokens');
+    if (model === 'claude-sonnet-4-6') assert.ok(request.max_tokens > 8192);
     assert.deepEqual(request.thinking, thinking, model);
     assert.deepEqual(request.output_config, output, model);
     assert.equal(request.beta, null, model);
@@ -288,19 +290,63 @@ for (const { provider, path, canThinkWithTools, thinkingToggle } of protocolCase
         assert.equal(body.store, false);
         assert.equal(body.service_tier, 'priority');
         assert.equal(body.reasoning?.effort, effort === 'off' ? undefined : effort);
-        assert.equal(body.max_output_tokens, thinking ? 8192 : 4096);
+        assert.equal(body.max_output_tokens, undefined);
         if (thinking) assert.ok(body.include.includes('reasoning.encrypted_content'));
       } else if (provider === 'custom') {
-        assert.equal(body.max_completion_tokens, thinking ? 8192 : 4096);
+        assert.equal(body.max_completion_tokens, undefined);
         assert.equal(body.max_tokens, undefined);
         assert.equal(body.reasoning_effort, effort === 'off' ? undefined : effort);
+      } else if (provider === 'google') {
+        assert.equal(body.generationConfig?.maxOutputTokens, undefined);
       } else if (thinkingToggle) {
-        assert.equal(body.max_tokens, thinking ? 8192 : 4096);
+        assert.equal(body.max_tokens, undefined);
         assert.equal(body.reasoning_effort, thinking ? effort : undefined);
       }
     }
   });
 }
+
+test('Messages honors the model catalog for unknown models without adding thinking tokens twice', async (t) => {
+  const { readModelPage } = await server.ssrLoadModule('/extension/model-catalog.js');
+  const { entries } = readModelPage('anthropic', { data: [
+    { id: 'gateway-model', max_tokens: 63100, max_input_tokens: 200000 },
+    { id: 'missing', max_tokens: null }, { id: 'invalid', max_tokens: -1 },
+  ] });
+  assert.deepEqual(entries.map((model) => model.maxTokens), [63100, undefined, undefined]);
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    requests.push(JSON.parse(init.body));
+    return Response.json({ error: { message: 'fixture request captured' } }, { status: 400 });
+  });
+  const [model] = entries;
+  const agent = await createAgent({ ...openai, connection: { provider: 'anthropic', model: model.id },
+    declaredMaxTokens: model.maxTokens }, 'fixture-key');
+  await (await agent.stream({ prompt: '测试', onError() {} })).consumeStream();
+  assert.equal(requests[0].max_tokens, 63100);
+});
+
+test('DeepSeek chooses output length on both official protocols, including thinking and search', async (t) => {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    requests.push(JSON.parse(init.body));
+    return Response.json({ error: { message: 'fixture request captured' } }, { status: 400 });
+  });
+  for (const provider of ['deepseek', 'anthropic']) {
+    for (const effort of ['off', 'high', 'max']) {
+      const connection = { provider, model: effort === 'max' ? 'deepseek-v4-pro' : 'deepseek-flash' };
+      const baseURL = provider === 'deepseek' ? 'https://api.deepseek.com' : 'https://api.deepseek.com/anthropic/v1';
+      const agent = await createAgent({ ...openai, connection, baseURL, effort, webSearch: effort === 'high',
+        declaredMaxTokens: 50000, contextWindow: { limit: 6000, fallback: false } }, 'fixture-key');
+      const stream = await agent.stream({ prompt: '请分析网页选区', onError() {} });
+      await stream.consumeStream();
+      const [request] = requests.splice(0);
+      assert.equal(request.model, connection.model);
+      assert.equal(request.thinking.type, effort === 'off' ? 'disabled' : 'enabled');
+      assert.equal(request.max_tokens, undefined);
+      assert.equal(request.max_completion_tokens, undefined);
+    }
+  }
+});
 
 test('active streams can exceed the old total duration and a stalled response times out', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

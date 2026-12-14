@@ -25,7 +25,7 @@ import { MessageQuoteCard } from './MessageQuoteCard';
 import { PageScriptCards } from './PageScriptCards';
 import './ConversationMessage.scss';
 
-const outcomes: Record<string, string> = { stopped: '已停止', interrupted: '回答中断', length: '已达输出上限', filtered: '回答被服务商过滤' };
+const outcomes: Record<string, string> = { stopped: '已停止', interrupted: '回答中断', length: '模型因长度限制停止生成', filtered: '回答被服务商过滤' };
 const emptyMetadata: MessageMetadata = {};
 
 type Props = {

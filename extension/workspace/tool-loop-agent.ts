@@ -6,7 +6,7 @@
 import { ToolLoopAgent, stepCountIs, tool, wrapLanguageModel } from 'ai';
 import type { InferAgentUIMessage } from 'ai';
 import { z } from 'zod';
-import { isThinking, providerCapabilities, supportsPageSelection, supportsScreenshotToolImages, webSearchMode } from './provider-capabilities';
+import { providerCapabilities, supportsPageSelection, supportsScreenshotToolImages, webSearchMode } from './provider-capabilities';
 import { createModel, modelAdapter, usesDeepSeekFiles } from './provider-models';
 import type { ModelOptions } from './provider-models';
 import { deepSeekDocumentMessages } from './deepseek-files';
@@ -50,7 +50,6 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
   // Preserve compatible progress batches and the action on Responses search item starts.
   const includeRawChunks = searchMode === 'deepseek' || searchMode === 'request' ||
     (searchMode === 'tool' && (connection.provider === 'openai' || connection.provider === 'anthropic'));
-  const thinking = isThinking(effort);
   const pageToolEnabled = usePageSelection && source !== null && supportsPageSelection(connection.provider, effort);
   const webAgentEnabled = Boolean(options.useWebAgent && source && supportsPageSelection(connection.provider, effort));
   const context = options.browserContext ?? {};
@@ -77,7 +76,6 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
   const offlinePrompt = baseInstructions + offlineInstruction;
   const activePrompt = webSearch ? baseInstructions + searchInstruction : offlinePrompt;
   const window = options.contextWindow ?? modelWindow(connection.model);
-  const maxOutputTokens = Math.min(thinking ? 8192 : 4096, Math.floor(window.limit * .35));
   let folded = options.folded ?? 0;
   let previousTokens = options.previousTokens;
   let searchRejected = false;
@@ -108,7 +106,6 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
     } }),
     providerOptions: 'providerOptions' in adapter ? adapter.providerOptions(options) : undefined,
     instructions: activePrompt,
-    maxOutputTokens,
     maxRetries: 0,
     stopWhen: webAgentEnabled ? [stepCountIs(taskBudget.perRequest), () =>
       (options.browserContext?.task?.get().modelSteps ?? 0) >= taskBudget.modelSteps ||
@@ -136,9 +133,7 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
       previousTokens = undefined;
       folded = compact.folded;
       options.onContext?.({ ...window, used: compact.used, folded, estimated: true });
-      const remaining = window.limit - compact.used;
-      return { activeTools, messages: compact.messages,
-        maxOutputTokens: remaining > 0 ? Math.min(maxOutputTokens, remaining) : maxOutputTokens };
+      return { activeTools, messages: compact.messages };
     },
     tools: {
       ...(searchTool && { web_search: searchTool }),
