@@ -9,7 +9,9 @@ import { sourceAlias } from './source-alias.mjs';
 import { compile, compileString } from 'sass';
 import { build } from 'vite';
 const extensionRoot = new URL('../extension/', import.meta.url);
-const output = new URL('../extension/dist/', import.meta.url);
+const precision = process.argv.includes('--precision');
+const directory = precision ? 'dist-precision' : 'dist';
+const output = new URL(`../extension/${directory}/`, import.meta.url);
 await mkdir(new URL('icons/', output), { recursive: true });
 // Keep generated chunks in sync with the workspace entry after dependencies are removed or split.
 await Promise.all(['accessibility.js', 'api-key-settings.js', 'switcher.js', 'switcher.html', 'workspace-assets/'].map((file) =>
@@ -53,6 +55,11 @@ for (const file of ['provider-routes.js', 'provider-ui.js', 'window-layout.js', 
 }
 const catalog = await readFile(new URL('../shared/providers.json', import.meta.url), 'utf8');
 const manifest = JSON.parse(await readFile(new URL('manifest.json', output), 'utf8'));
+if (precision) {
+  manifest.name = 'DSQuick Agent 精确版';
+  manifest.permissions.push('debugger');
+  await writeFile(new URL('manifest.json', output), JSON.stringify(manifest, null, 2) + '\n');
+}
 await writeFile(new URL('provider-catalog.js', output), `export const providers = ${catalog.trim()};
 export const extensionVersion = ${JSON.stringify(manifest.version)};
 `);
@@ -137,4 +144,4 @@ await build({
     },
   },
 });
-console.log('Chrome extension: extension/dist');
+console.log(`Chrome extension: extension/${directory}`);

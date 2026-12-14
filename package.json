@@ -19,7 +19,8 @@
     "test": "node --test scripts/tests/*.test.mjs",
     "test:adapter": "node --test scripts/tests/glass-policy.test.mjs",
     "package:mac": "tauri bundle --bundles app && python3 -B scripts/package-macos.py",
-    "build:extension": "tsc -p tsconfig.workspace.json && node scripts/build-extension.mjs"
+    "build:extension": "tsc -p tsconfig.workspace.json && node scripts/build-extension.mjs",
+    "build:extension:precision": "tsc -p tsconfig.workspace.json && node scripts/build-extension.mjs --precision"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2",
