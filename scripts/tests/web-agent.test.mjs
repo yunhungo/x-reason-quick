@@ -16,6 +16,7 @@ const server = await createServer({
 after(() => server.close());
 const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/script-parser.ts');
 const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
+const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const { createTranscript, transcript } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
@@ -55,6 +56,96 @@ test('page scope ignores URL parameters and site scope retains exact scheme, hos
   assert.equal(matchesPage({ ...script, path: null }, new URL('http://localhost:8123/other')), true);
   assert.equal(matchesPage({ ...script, path: null }, new URL('http://localhost:8000/article')), false);
   assert.equal(hostPermission(url), 'http://localhost/*');
+});
+
+const evidenceOptions = { keepToolHistory: false, keepTurnReasoning: true, keepHostedResults: false, keepCurrentToolResults: true };
+const question = { role: 'user', content: '检查按钮' };
+const controls = [{ ref: 'e12345678.1', name: '展开', expanded: false }, { ref: 'e12345678.2', name: '登录' }];
+function resultParts(toolCallId, toolName, input, output) {
+  return [
+    { role: 'assistant', content: [{ type: 'tool-call', toolName, toolCallId, input }] },
+    { role: 'tool', content: [{ type: 'tool-result', toolName, toolCallId, output }] },
+  ];
+}
+function snapshot(id, extra = {}, query = '展开') {
+  return resultParts(String(id), 'inspectPage', { query }, { type: 'json', value: {
+    scope: 'document-one', view: 'controls', url: 'https://example.org/page', elements: controls, ...extra,
+  } });
+}
+const project = (messages) => prepareAgentMessages(messages, evidenceOptions);
+const lastValue = (messages) => project(messages).at(-1).content[0].output.value;
+
+test('repeated observations retain the exact model prefix and link changes to the full baseline', () => {
+  const messages = [question, ...snapshot(1)];
+  const original = structuredClone(messages);
+  for (let i = 2; i <= 10; i++) {
+    const before = project(messages);
+    messages.push(...snapshot(i, { goalMet: false }));
+    assert.deepEqual(project(messages).slice(0, before.length), before);
+    assert.deepEqual(lastValue(messages), { sameAs: 1, goalMet: false });
+  }
+  const changed = { ...controls[0], expanded: true };
+  messages.push(...snapshot(11, { goalMet: true, elements: [changed, controls[1]] }));
+  assert.deepEqual(lastValue(messages), { base: 1, changed: [{ at: 1, element: changed }], goalMet: true });
+  assert.equal(lastValue([...messages, ...snapshot(12)]).sameAs, 1);
+  const replacement = [{ ...controls[0], ref: 'e12345678.3' }, controls[1]];
+  assert.deepEqual(lastValue([...messages, ...snapshot(13, { elements: replacement })]).elements, replacement);
+  assert.deepEqual(messages.slice(0, original.length), original);
+  assert.ok(!JSON.stringify(project(messages)).includes('document-one'));
+});
+
+test('a query change, document replacement, action, error or new turn requires fresh evidence', () => {
+  const messages = [question, ...snapshot(1)];
+  for (const next of [snapshot(2, {}, '登录'), snapshot(2, { scope: 'document-two' }), snapshot(2, { scope: undefined }),
+    snapshot(2, { view: 'form' }), snapshot(2, { url: 'https://example.org/other' }),
+    [...resultParts('write', 'fillPageFields', {}, { type: 'json', value: { status: 'verified' } }), ...snapshot(2)],
+    [...resultParts('error', 'inspectPage', {}, { type: 'json', value: { error: 'page changed' } }), ...snapshot(2)]]) {
+    assert.deepEqual(lastValue([...messages, ...next]).elements, controls);
+  }
+  const fresh = project([...messages, question, ...snapshot(2)]);
+  assert.equal(fresh.at(-1).content[0].output.value.snapshot, 1);
+  assert.equal(fresh.filter((message) => message.role === 'tool').length, 1);
+});
+
+test('one observation retains large fields up to the 36k budget and signals overflow', () => {
+  const options = Array.from({ length: 480 }, (_, id) => ({ name: '内容'.repeat(80), value: String(id) }));
+  const select = (count) => lastValue([question, ...snapshot(1, {
+    elements: [{ name: '国家', options: options.slice(0, count) }],
+  })]);
+  const complete = select(300);
+  assert.equal(complete.truncated, undefined);
+  assert.deepEqual(complete.elements[0].options, options.slice(0, 300));
+  const limited = select(480);
+  assert.equal(limited.truncated, true);
+  assert.ok(limited.elements[0].options.length >= 300 && limited.elements[0].options.length < 320);
+});
+
+test('60k budget rollover retains call pairs, action receipts and goals without dangling snapshot references', () => {
+  const receipt = resultParts('action', 'clickPageElement', {}, { type: 'json', value: { status: 'verified', dispatched: true } });
+  const big = { excerpt: '甲'.repeat(40_000), goalMet: true };
+  const messages = [question, ...receipt, ...snapshot(1, big), ...snapshot(2, big),
+    ...snapshot(3, { excerpt: '乙'.repeat(40_000) }), ...snapshot(4, { excerpt: '丙'.repeat(7_000) })];
+  const before = project(messages);
+  assert.equal(before[4].content[0].output.value.excerpt, big.excerpt);
+  assert.equal(before[6].content[0].output.value.sameAs, 1);
+  messages.push(...snapshot(5, { excerpt: '丁'.repeat(2_000) }));
+  const prepared = project(messages);
+  assert.equal(prepared.length, messages.length);
+  assert.deepEqual(prepared.slice(1, 3), receipt);
+  for (const index of [4, 6]) assert.deepEqual(prepared[index].content[0].output.value, { omitted: true, goalMet: true });
+  assert.ok(!JSON.stringify(prepared).includes('sameAs'));
+  assert.equal(lastValue(messages).snapshot, 5);
+});
+
+test('image eviction counts only real screenshots and keeps errors and the original UI results', () => {
+  const shot = (id) => resultParts(id, 'capturePageScreenshot', {}, { type: 'content',
+    value: [{ type: 'image-data', mediaType: 'image/jpeg', data: id }] });
+  const failure = resultParts('error', 'capturePageScreenshot', {}, { type: 'text', value: '获取截图失败' });
+  const messages = [question, ...shot('first-image'), ...shot('second-image'), ...failure];
+  const prepared = JSON.stringify(project(messages));
+  assert.ok(!prepared.includes('"data":"first-image"'));
+  assert.ok(prepared.includes('"data":"second-image"') && prepared.includes('获取截图失败'));
+  assert.equal(messages[2].content[0].output.value[0].data, 'first-image');
 });
 
 test('drafts work before observation and page reads stay pinned without a per-tool call cap', async (t) => {

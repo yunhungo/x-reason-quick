@@ -1,0 +1,127 @@
+/**
+ * @created 2026-12-13
+ * @description 为当轮模型请求生成有预算的网页证据，保留原始工具消息用于界面和审批
+ * @author yunhungo
+ */
+import type { JSONValue, ModelMessage, ToolResultPart } from 'ai';
+import { estimateStreamTokens } from './stream-speed';
+
+const snapshotLimit = 36_000;
+const evidenceLimit = 60_000;
+type PageObject = { [key: string]: JSONValue | undefined };
+type Output = ToolResultPart['output'];
+type Baseline = { id: number; header: string; targets: string; rows: string[] };
+const cost = (json: string) => Math.max(estimateStreamTokens(json), json.length / 3);
+
+function observation(raw: PageObject, id: number, base?: Baseline) {
+  const { scope: _scope, elements, goalMet, ...header } = raw;
+  const status = typeof goalMet === 'boolean' ? { goalMet } : {};
+  const visible: JSONValue[] = [];
+  const rows: string[] = [];
+  if (typeof header.url === 'string' && header.url.length > 512) {
+    header.url = header.url.slice(0, 512);
+    header.truncated = true;
+  }
+  if (typeof header.excerpt === 'string' && cost(JSON.stringify(header)) > snapshotLimit - 6_000) {
+    header.excerpt = header.excerpt.slice(0, 20_000);
+    header.truncated = true;
+  }
+  let size = cost(JSON.stringify(header));
+  for (const item of Array.isArray(elements) ? elements : []) {
+    let row = item;
+    let serialized = JSON.stringify(row);
+    if (!visible.length && size + cost(serialized) > snapshotLimit && item && typeof item === 'object' &&
+        !Array.isArray(item) && Array.isArray(item.options)) {
+      const { options, ...field } = item;
+      const values: JSONValue[] = [];
+      let remaining = snapshotLimit - size - cost(JSON.stringify(field));
+      for (const option of options) {
+        remaining -= cost(JSON.stringify(option));
+        if (remaining < 0) break;
+        values.push(option);
+      }
+      row = { ...field, options: values };
+      serialized = JSON.stringify(row);
+      header.truncated = true;
+    }
+    size += cost(serialized);
+    if (size > snapshotLimit && visible.length) {
+      header.truncated = true;
+      break;
+    }
+    rows.push(serialized);
+    visible.push(row);
+  }
+  const targets = JSON.stringify(visible.map((item) => item && typeof item === 'object' && !Array.isArray(item)
+    ? item.ref ?? item.selector : null));
+  const baseline = { id, header: JSON.stringify(header), targets, rows };
+  const full = { snapshot: id, ...header, elements: visible, ...status };
+  // Deltas always reference a complete snapshot, never another delta.
+  if (base && base.header === baseline.header && targets === base.targets) {
+    const changed = rows.flatMap((row, i) => row === base.rows[i] ? [] : [{ at: i + 1, element: visible[i] }]);
+    if (!changed.length) return { value: { sameAs: base.id, ...status }, status };
+    const patch = { base: base.id, changed, ...status };
+    if (JSON.stringify(patch).length < JSON.stringify(full).length) return { value: patch, status };
+  }
+  return { value: full, baseline, status };
+}
+
+// Rebuild deterministically from SDK messages, including after approval. The lookup is local to this turn.
+// Evict a whole group only when the next result overflows. Sliding eviction would rewrite every prefix.
+export function pageEvidence(messages: ModelMessage[]) {
+  const outputs = new Map<ToolResultPart, Output>();
+  const queries = new Map<string, string>();
+  const bases = new Map<string, Baseline>();
+  const group = new Map<ToolResultPart, Output>();
+  let image: ToolResultPart | undefined;
+  let document: string | undefined;
+  let used = 0;
+  let id = 0;
+  for (const message of messages) {
+    if (message.role === 'assistant' && Array.isArray(message.content)) {
+      for (const part of message.content) {
+        if (part.type === 'tool-call' && part.toolName === 'inspectPage') queries.set(part.toolCallId, JSON.stringify(part.input));
+      }
+    }
+    if (message.role !== 'tool') continue;
+    for (const part of message.content) {
+      if (part.type !== 'tool-result') continue;
+      const { output, toolName } = part;
+      if (toolName === 'capturePageScreenshot') {
+        if (output.type === 'content' && output.value.some((item) => item.type === 'image-data')) {
+          if (image) outputs.set(image, { type: 'text', value: '旧截图已省略。' });
+          image = part;
+        }
+        continue;
+      }
+      if (toolName !== 'inspectPage' || output.type !== 'json' || !output.value ||
+          typeof output.value !== 'object' || Array.isArray(output.value) || !Array.isArray(output.value.elements)) {
+        bases.clear();
+        continue;
+      }
+      const raw = output.value;
+      const query = queries.get(part.toolCallId);
+      const scope = typeof raw.scope === 'string' && raw.scope ? JSON.stringify([raw.scope, raw.url]) : undefined;
+      if (!scope || document !== scope) bases.clear();
+      document = scope;
+      const key = scope && query ? JSON.stringify([raw.view, query]) : undefined;
+      let result = observation(raw, ++id, key ? bases.get(key) : undefined);
+      let size = cost(JSON.stringify(result.value));
+      if (used + size > evidenceLimit) {
+        for (const [previous, summary] of group) outputs.set(previous, summary);
+        bases.clear();
+        group.clear();
+        used = 0;
+        if (!result.baseline) {
+          result = observation(raw, id);
+          size = cost(JSON.stringify(result.value));
+        }
+      }
+      if (key && result.baseline) bases.set(key, result.baseline);
+      outputs.set(part, { type: 'json', value: result.value });
+      group.set(part, { type: 'json', value: { omitted: true, ...result.status } });
+      used += size;
+    }
+  }
+  return outputs;
+}

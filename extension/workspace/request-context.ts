@@ -4,6 +4,7 @@
  * @author yunhungo
  */
 import type { ModelMessage } from 'ai';
+import { pageEvidence } from './page-evidence';
 import type { WorkspaceMessage } from './tool-loop-agent';
 
 export const contextError = '这次提问和历史消息超过了模型的上下文上限。';
@@ -30,10 +31,18 @@ export function prepareAgentMessages(messages: ModelMessage[], options: {
   keepCurrentToolResults?: boolean;
 }) {
   const start = lastUserIndex(messages);
+  const evidence = options.keepCurrentToolResults && start >= 0 ? pageEvidence(messages.slice(start + 1)) : undefined;
   return messages.flatMap((message, index): ModelMessage[] => {
     const currentTurn = start >= 0 && index > start;
     const keepTools = options.keepToolHistory || (currentTurn && (options.keepHostedResults || options.keepCurrentToolResults));
     if (message.role === 'tool' && !keepTools) return [];
+    if (message.role === 'tool' && options.keepCurrentToolResults && currentTurn) return [{
+      ...message,
+      content: message.content.map((part) => {
+        const output = part.type === 'tool-result' && evidence?.get(part);
+        return output ? { ...part, output } : part;
+      }),
+    }];
     if (message.role !== 'assistant' || typeof message.content === 'string') return [message];
 
     // An approval resumes at step zero. Locate the turn by its user message.
