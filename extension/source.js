@@ -42,6 +42,7 @@ import sourceStyles from './source.scss?inline';
   preview.append(previewLabel);
   const frame = document.createElement('iframe');
   frame.title = 'DSQuick';
+  frame.allow = 'clipboard-write';
   // Keep media queries independent of the last explicit panel theme.
   frame.style.setProperty('color-scheme', 'light dark', 'important');
   let pinned = false;

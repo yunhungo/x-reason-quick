@@ -197,6 +197,7 @@ function showWorkspace(profile) {
     workspaceActions.append(actions);
     frame = document.createElement('iframe');
     frame.dataset.chatProfile = profile.id;
+    frame.allow = 'clipboard-write';
     frame.src = workspaceUrl(profile.id);
     frames.set(profile.id, frame);
     chatContainer.append(frame);
