@@ -10,7 +10,7 @@ import type { AnthropicProviderOptions } from '@ai-sdk/anthropic';
 import { wrapLanguageModel } from 'ai';
 import type { LanguageModel } from 'ai';
 import { apiProviders } from '@/extension/api-providers.js';
-import { apiFetch } from '@/extension/chat-host.js';
+import { modelFetch } from './model-fetch';
 import type { Connection, ServiceTier, ThinkingLevel } from './config';
 import { claudeThinking, isDeepSeekModel, isOpenAIReasoningModel, isThinking, webSearchMode } from './provider-capabilities';
 import { tokenCount } from './request-usage';
@@ -167,8 +167,7 @@ export function usesDeepSeekFiles(connection: Connection): boolean {
 }
 
 export function createModel(options: ModelOptions, apiKey: string) {
-  const fetch: typeof apiFetch = (input, init) =>
-    apiFetch(input, { ...init, redirect: 'error', credentials: 'omit' });
+  const fetch = modelFetch(isThinking(options.effort) ? 150_000 : 90_000);
   return modelAdapter(options.connection.provider).createModel(options, {
     baseURL: options.baseURL,
     apiKey,

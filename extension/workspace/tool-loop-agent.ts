@@ -110,7 +110,6 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
     instructions: activePrompt,
     maxOutputTokens,
     maxRetries: 0,
-    timeout: thinking ? 150000 : 90000,
     stopWhen: webAgentEnabled ? [stepCountIs(taskBudget.perRequest), () =>
       (options.browserContext?.task?.get().modelSteps ?? 0) >= taskBudget.modelSteps ||
       options.browserContext?.task?.get().status === 'limit'] : stepCountIs(5),

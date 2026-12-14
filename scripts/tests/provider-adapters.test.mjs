@@ -23,6 +23,7 @@ const server = await createServer({
 after(() => server.close());
 
 const { createAgent, createTransport, transportMessages } = await server.ssrLoadModule('/extension/workspace/agent.ts');
+const { modelFetch } = await server.ssrLoadModule('/extension/workspace/model-fetch.ts');
 const { thinkingLabel, thinkingLevels, supportsFastMode } = await server.ssrLoadModule('/extension/workspace/config.ts');
 const { supportsPageSelection } = await server.ssrLoadModule('/extension/workspace/provider-capabilities.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
@@ -300,6 +301,49 @@ for (const { provider, path, canThinkWithTools, thinkingToggle } of protocolCase
     }
   });
 }
+
+test('active streams can exceed the old total duration and a stalled response times out', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let source;
+  let signal;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    signal = init.signal;
+    return new Response(new ReadableStream({ start(controller) { source = controller; } }));
+  });
+  const request = modelFetch(90_000);
+  const reader = (await request('https://example.org')).body.getReader();
+  for (let value = 1; value <= 4; value++) {
+    t.mock.timers.tick(60_000);
+    source.enqueue(Uint8Array.of(value));
+    assert.deepEqual((await reader.read()).value, Uint8Array.of(value));
+    assert.equal(signal.aborted, false);
+  }
+  source.close();
+  assert.equal((await reader.read()).done, true);
+  await new Promise((resolve) => setImmediate(resolve));
+  t.mock.timers.tick(100_000);
+  assert.equal(signal.aborted, false);
+
+  const stalled = (await request('https://example.org')).text();
+  t.mock.timers.tick(90_000);
+  await assert.rejects(stalled, { name: 'TimeoutError' });
+  assert.equal(signal.reason.name, 'TimeoutError');
+});
+
+test('a timeout waiting for headers and a manual stop retain distinct abort reasons', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(globalThis, 'fetch', (_, { signal }) => new Promise((_, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+  }));
+  const request = modelFetch(150_000);
+  const pending = request('https://example.org');
+  t.mock.timers.tick(150_000);
+  await assert.rejects(pending, { name: 'TimeoutError' });
+  const stop = new AbortController();
+  const cancelled = request('https://example.org', { signal: stop.signal });
+  stop.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+});
 
 test('history filtering keeps the active turn signatures and tool results together', () => {
   const text = { type: 'text', text: '可见回复' };
