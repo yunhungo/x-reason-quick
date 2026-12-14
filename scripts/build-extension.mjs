@@ -7,8 +7,17 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { sourceAlias } from './source-alias.mjs';
 import { compile, compileString } from 'sass';
-import { build } from 'vite';
+import { build, minifySync } from 'vite';
 const extensionRoot = new URL('../extension/', import.meta.url);
+// Keep native extension module URLs stable for manifest entries and chrome.scripting.
+async function copyResource(source, target) {
+  if (!target.pathname.endsWith('.js')) return cp(source, target);
+  const classic = /\/(?:bootstrap|glass)\.js$/.test(target.pathname);
+  const result = minifySync(target.pathname, await readFile(source, 'utf8'), { module: !classic });
+  if (result.errors.length) throw new Error(result.errors.map((error) => error.message).join('\n'));
+  await writeFile(target, result.code);
+}
+
 const precision = process.argv.includes('--precision');
 const directory = precision ? 'dist-precision' : 'dist';
 const output = new URL(`../extension/${directory}/`, import.meta.url);
@@ -45,13 +54,13 @@ for (const file of [
   'auth-session.js',
   'auth-contract.js',
 ]) {
-  await cp(
+  await copyResource(
     new URL(`../extension/${file}`, import.meta.url),
     new URL(file, output),
   );
 }
 for (const file of ['provider-routes.js', 'provider-ui.js', 'window-layout.js', 'layout-ui.js']) {
-  await cp(new URL(`../shared/${file}`, import.meta.url), new URL(file, output));
+  await copyResource(new URL(`../shared/${file}`, import.meta.url), new URL(file, output));
 }
 const catalog = await readFile(new URL('../shared/providers.json', import.meta.url), 'utf8');
 const manifest = JSON.parse(await readFile(new URL('manifest.json', output), 'utf8'));
@@ -65,6 +74,7 @@ export const extensionVersion = ${JSON.stringify(manifest.version)};
 `);
 await writeFile(new URL('settings.css', output),
   compileString('@use "provider-ui"; @use "layout-ui";', {
+    style: 'compressed',
     loadPaths: [fileURLToPath(new URL('../shared/', import.meta.url))],
   }).css);
 const settings = await readFile(new URL('../index.html', import.meta.url), 'utf8');
@@ -83,28 +93,22 @@ const [sourceBundle] = await build({
   build: {
     lib: { entry: fileURLToPath(new URL('source.js', extensionRoot)), name: 'DSQuickSource', formats: ['iife'] },
     target: 'chrome116',
-    minify: false,
+    minify: true,
     write: false,
   },
 });
 const sourceScript = sourceBundle.output.find((chunk) => chunk.type === 'chunk').code;
-const sourceStyles = compile(
-  new URL('../extension/source.scss', import.meta.url).pathname,
-).css;
-await writeFile(
-  new URL('source.js', output),
-  sourceScript.replace(
-    /(['"])__DSQUICK_SOURCE_STYLE__\1/,
-    () => JSON.stringify(sourceStyles),
-  ),
-);
+// The injected script runs in a closed shadow root and cannot load an external CSS chunk.
+if (!sourceScript.includes('.floating') || !sourceScript.includes('.snap-preview'))
+  throw new Error('悬浮窗或吸附预览样式未内联到网页脚本。');
+await writeFile(new URL('source.js', output), sourceScript);
 for (const surface of ['panel', 'controls']) {
   await writeFile(
     new URL(`${surface}.css`, output),
-    compile(new URL(`${surface}.scss`, extensionRoot).pathname).css,
+    compile(new URL(`${surface}.scss`, extensionRoot).pathname, { style: 'compressed' }).css,
   );
 }
-await cp(
+await copyResource(
   new URL('../src-tauri/scripts/glass.js', import.meta.url),
   new URL('glass.js', output),
 );
@@ -125,6 +129,18 @@ await build({
   root: fileURLToPath(extensionRoot),
   configFile: false,
   resolve: { alias: sourceAlias },
+  plugins: [{
+    // Chrome 116+ supports WOFF2. Strip legacy fallback URLs before Vite emits font assets.
+    name: 'extension-katex-woff2',
+    enforce: 'pre',
+    transform(css, id) {
+      if (!id.endsWith('/katex/dist/katex.min.css')) return;
+      const modern = css.replace(/,url\(fonts\/KaTeX_[^)]+\.(?:woff|ttf)\) format\("(?:woff|truetype)"\)/g, '');
+      if (!modern.includes('.woff2') || /\.(?:woff|ttf)\)/.test(modern))
+        throw new Error('请检查 KaTeX 字体引用，扩展只需 WOFF2。');
+      return modern;
+    },
+  }],
   publicDir: false,
   base: './',
   define: { 'import.meta.env.DSQUICK_EXTENSION': 'true' },

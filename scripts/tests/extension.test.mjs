@@ -475,7 +475,8 @@ test('install disables the global panel instead of enabling it across all websit
 const sourceScript = (await readFile(
   new URL('../../extension/source.js', import.meta.url),
   'utf8',
-)).replace(/^import \{[\s\S]*?\} from '\.\.\/shared\/window-layout\.js';\s*/m, '');
+)).replace(/^import \{[\s\S]*?\} from '\.\.\/shared\/window-layout\.js';\s*/m, '')
+  .replace("import sourceStyles from './source.scss?inline';", "const sourceStyles = '';");
 function sourceContext(previousHosts = []) {
   const listeners = new Map();
   let receive;

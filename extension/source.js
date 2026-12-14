@@ -12,6 +12,7 @@ import {
   resizeFloatingRect,
   resolveLayoutRect,
 } from '../shared/window-layout.js';
+import sourceStyles from './source.scss?inline';
 
 (() => {
   if (globalThis.__dsquickSource) return;
@@ -27,7 +28,7 @@ import {
   const shadow = host.attachShadow({ mode: 'closed' });
   // A page's style-src policy can block an injected <style> even inside a shadow root.
   const style = new CSSStyleSheet();
-  style.replaceSync('__DSQUICK_SOURCE_STYLE__');
+  style.replaceSync(sourceStyles);
   shadow.adoptedStyleSheets = [style];
   document.documentElement.append(host);
   const box = document.createElement('div');

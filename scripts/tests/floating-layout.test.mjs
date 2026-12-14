@@ -12,7 +12,8 @@ import * as windowLayout from '../../shared/window-layout.js';
 const source = (await readFile(
   new URL('../../extension/source.js', import.meta.url),
   'utf8',
-)).replace(/^import \{[\s\S]*?\} from '\.\.\/shared\/window-layout\.js';\s*/m, '');
+)).replace(/^import \{[\s\S]*?\} from '\.\.\/shared\/window-layout\.js';\s*/m, '')
+  .replace("import sourceStyles from './source.scss?inline';", "const sourceStyles = '';");
 function layout({ saved, remembered, deferred = false, visual } = {}) {
   const viewport = { width: 1200, height: 800 };
   const listeners = new Map();
