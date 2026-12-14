@@ -39,6 +39,20 @@ export function supportsPageSelection(provider: ProviderId, effort: ThinkingLeve
   return !isThinking(effort) || providerCapabilities(provider).supportsToolsWhileThinking;
 }
 
+export function supportsScreenshotToolImages({ provider, model }: Connection) {
+  const id = model.trim().toLowerCase().split('/').at(-1) ?? '';
+  switch (apiProviders[provider].protocol) {
+    case 'openai-responses':
+      return /^(?:gpt-(?:4o|4\.1|5|6)|o[34])(?:$|[-.])/.test(id);
+    case 'anthropic-messages':
+      return /^claude-(?:3|(?:sonnet|opus|haiku|fable|mythos)-[45])(?:$|[-.])/.test(id);
+    case 'gemini':
+      return /^gemini-3(?:$|[-.])/.test(id);
+    default:
+      return false;
+  }
+}
+
 export function webSearchMode({ provider, model }: Connection) {
   if (provider === 'deepseek' || (provider === 'custom' && isDeepSeekModel(model))) {
     // The Chat Completions web tools are documented for Flash. V4 Pro uses other search protocols.

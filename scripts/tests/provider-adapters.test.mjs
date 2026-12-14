@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { after, test } from 'node:test';
 import { Chat, useChat } from '@ai-sdk/react';
 import { AssistantRuntimeProvider, ThreadPrimitive, useExternalStoreRuntime } from '@assistant-ui/react';
-import { readUIMessageStream } from 'ai';
+import { convertToModelMessages, readUIMessageStream } from 'ai';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
@@ -43,6 +43,44 @@ const source = { id: 7, url: 'https://example.org/article', host: 'example.org' 
 const openai = { connection: { provider: 'openai', model: 'gpt-6-sol' }, effort: 'high',
   baseURL: 'https://example.org/v1', keyId: 'workspace', webSearch: false, serviceTier: 'auto',
   usePageSelection: true, source };
+
+test('a completed browser screenshot reaches the next model request as an image where supported', async (t) => {
+  const bytes = 'AQIDBAUGBwgJ';
+  const image = `data:image/jpeg;base64,${bytes}`;
+  const messages = [
+    { id: 'question', role: 'user', parts: [{ type: 'text', text: '截图核对页面' }] },
+    { id: 'reply', role: 'assistant', parts: [{ type: 'tool-capturePageScreenshot', toolCallId: 'capture',
+      state: 'output-available', input: {}, output: { image, detail: '已截取网页' } }] },
+  ];
+  let body;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    body = JSON.parse(init.body);
+    return Response.json({ error: { message: 'fixture request captured' } }, { status: 400 });
+  });
+  for (const [provider, model] of [
+    ['openai', 'gpt-4o-mini'], ['anthropic', 'claude-sonnet-4-6'], ['google', 'gemini-3-pro-preview'], ['deepseek', 'deepseek-flash'],
+  ]) {
+    body = undefined;
+    const agent = await createAgent({ ...openai, connection: { provider, model }, effort: 'off',
+      usePageSelection: false, useWebAgent: true }, 'fixture-key');
+    const stream = await agent.stream({ messages: await convertToModelMessages(messages, { tools: agent.tools }), onError() {} });
+    await stream.consumeStream();
+    assert.ok(body, `${provider} did not make the subsequent request`);
+    if (provider === 'openai') {
+      const result = body.input.find(({ type, call_id }) => type === 'function_call_output' && call_id === 'capture');
+      assert.equal(result.output.find(({ type }) => type === 'input_image').image_url, image);
+    } else if (provider === 'anthropic') {
+      const result = body.messages.flatMap(({ content }) => content).find(({ type }) => type === 'tool_result');
+      assert.deepEqual(result.content.find(({ type }) => type === 'image').source, { type: 'base64', media_type: 'image/jpeg', data: bytes });
+    } else if (provider === 'google') {
+      const result = body.contents.flatMap(({ parts }) => parts).find(({ functionResponse }) => functionResponse?.name === 'capturePageScreenshot');
+      assert.deepEqual(result.functionResponse.parts[0].inlineData, { mimeType: 'image/jpeg', data: bytes });
+    } else {
+      assert.match(body.messages.find(({ role }) => role === 'tool').content, /当前模型接收的是截图状态/);
+      assert.ok(!JSON.stringify(body).includes(bytes));
+    }
+  }
+});
 
 test('DeepSeek Flash keeps quote context outside the uploaded document and renews a rejected file reference on retry', async (t) => {
   const calls = [];
@@ -460,6 +498,51 @@ test('DeepSeek gateway models get fallback thinking with catalog overrides and p
 
 const flash = { ...openai, effort: 'off', webSearch: true, connection: { provider: 'custom', model: 'deepseek-flash' } };
 const plainReply = { choices: [{ index: 0, delta: { content: '普通回复' }, finish_reason: 'stop' }] };
+
+test('browser usage counts every model step across approval, without inventing missing cache counts', async (t) => {
+  const options = { ...flash, useWebAgent: true, webSearch: false };
+  fixtureStorage(t, { id: options.keyId, ...options.connection, baseURL: options.baseURL, secret: 'fixture-key' });
+  const bodies = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    const step = bodies.length;
+    const call = (name, input) => ({ choices: [{ index: 0, delta: { tool_calls: [
+      { index: 0, id: 'call-' + step, type: 'function', function: { name, arguments: JSON.stringify(input) } },
+    ] }, finish_reason: 'tool_calls' }] });
+    return responseStream([
+      step === 1 ? call('inspectPage', { include: 'tabs' }) : step === 2 ? call('readPage', {}) : plainReply,
+      { choices: [], usage: { prompt_tokens: 100 * step, completion_tokens: 20, total_tokens: 100 * step + 20,
+        prompt_cache_hit_tokens: 80 * (step - 1), prompt_tokens_details: step === 2 ? {} : { cache_write_tokens: 0 } } },
+    ]);
+  });
+  const transport = createTransport(() => options);
+  const user = { id: 'a', role: 'user', parts: [{ type: 'text', text: '处理网页' }] };
+  async function send(messages, message) {
+    const stream = await transport.sendMessages({ trigger: 'submit-message', chatId: 'usage', messages });
+    let result;
+    for await (const item of readUIMessageStream({ message, stream, terminateOnError: true })) result = item;
+    return result;
+  }
+  const first = await send([user]);
+  assert.equal(first.metadata.inputTokens, 300);
+  assert.equal(first.metadata.cacheReadTokens, 80);
+  assert.equal(first.metadata.cacheWriteTokens, undefined);
+  assert.ok(!bodies[0].tools.some(({ function: tool }) => tool.name === 'managePageTabs'));
+  assert.ok(bodies[1].tools.some(({ function: tool }) => tool.name === 'managePageTabs'));
+  const parts = first.parts.map((part) => part.type === 'tool-readPage' ? {
+    ...part, state: 'approval-responded', approval: { ...part.approval, approved: true },
+  } : part);
+  const accepted = { ...first, parts };
+  const resumed = await send([user, accepted], accepted);
+  assert.deepEqual(bodies[2].tools, bodies[1].tools);
+  assert.deepEqual(bodies[2].messages.slice(0, bodies[1].messages.length), bodies[1].messages);
+  const { inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens } = resumed.metadata;
+  assert.deepEqual([inputTokens, outputTokens, totalTokens, cacheReadTokens, cacheWriteTokens], [600, 60, 660, 240, undefined]);
+  const next = await send([user, resumed, { ...user, id: 'b' }]);
+  assert.equal(next.metadata.inputTokens, 400);
+  assert.deepEqual(bodies[3].tools, bodies[0].tools);
+  assert.doesNotMatch(JSON.stringify(bodies[3].messages), /仅在审批后发送的选区|tool_calls|managePageTabs/);
+});
 
 async function receiveSearchReply(transport) {
   const stream = await transport.sendMessages({ trigger: 'submit-message', chatId: 'fixture', messages: [

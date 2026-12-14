@@ -8,7 +8,7 @@ import type { ChatTransport } from 'ai';
 import { loadApiConnection } from '@/extension/api-keys.js';
 import { contextMessages, lastUserIndex } from './request-context';
 import { requestError } from './request-error';
-import { requestUsage, tokenCount, usageFields } from './request-usage';
+import { requestUsage, sumUsage, tokenCount, usageFields } from './request-usage';
 import type { UsageField } from './request-usage';
 import { supportsPageSelection, webSearchMode } from './provider-capabilities';
 import { createAgent } from './tool-loop-agent';
@@ -21,7 +21,11 @@ import { messageQuotesSchema } from './conversation-history';
 import { formatQuotedPrompt } from './quote-reply';
 import { pageURL, matchesPage } from '@/extension/web-agent/script-contract';
 import { proposedPageScripts } from './chat-transcript';
-import { pageToolNames } from '@/extension/web-agent/chat-tools';
+import { createPageCapabilities, pageToolNames } from '@/extension/web-agent/page-capabilities';
+import { createBrowserTask, taskContinuation } from '@/extension/web-agent/browser-task';
+import type { BrowserCheckpoint } from '@/extension/web-agent/browser-task';
+import { createPageTabs } from '@/extension/web-agent/page-tabs';
+import type { PageFile } from '@/extension/web-agent/page-form';
 
 export { createAgent };
 export type { WorkspaceMessage };
@@ -34,6 +38,8 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
   const hostedSearch = webSearch && webSearchMode(options.connection) === 'tool';
   const context = contextMessages(messages);
   const start = lastUserIndex(context);
+  const previous = options.browserContext?.drafts;
+  const showDrafts = options.browserContext?.capabilities?.showDrafts ?? true;
   return context.flatMap((message, index): WorkspaceMessage[] => {
     if (message.role === 'user' && message.metadata) {
       const { quotes, scriptReference, ...metadata } = message.metadata;
@@ -53,7 +59,7 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
     const canKeepPageTools = Boolean(agentPage && index > start);
     let retainedPageTools = false;
     const parts = message.parts.filter((part) => {
-      if (part.type === 'tool-readPage') return pageToolEnabled;
+      if (part.type === 'tool-readPage') return pageToolEnabled && (!agentPage || canKeepPageTools);
       if (pageToolNames.some((name) => part.type === `tool-${name}`)) {
         retainedPageTools ||= canKeepPageTools;
         return canKeepPageTools;
@@ -63,19 +69,52 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
     });
     const drafts = agentPage && !retainedPageTools ? (message.metadata?.pageScripts ?? proposedPageScripts(message.parts)).filter((draft) =>
       matchesPage(draft, agentPage)) : [];
-    if (drafts.length) parts.push({ type: 'text', text: `先前为此页面提议的脚本：\n${JSON.stringify(drafts.map(({ id, name, code }) => ({ id, name, code })))}` });
+    for (const draft of drafts) previous?.set(draft.id, draft);
+    if (drafts.length && showDrafts) parts.push({ type: 'text', text: `先前为此页面提议的脚本：\n${JSON.stringify(drafts.map(({ id, name }) => ({ id, name })))}` });
     if (!parts.length) return [];
     const { searchSteps: _localSteps, pageScripts: _localScripts, ...metadata } = message.metadata ?? {};
     return [{ ...message, metadata, parts }];
   });
 }
 
-export function createTransport(currentOptions: () => RequestOptions, speed = createStreamSpeed()): ChatTransport<WorkspaceMessage> & { resetSearchCapability(): void } {
+type AgentTransport = ChatTransport<WorkspaceMessage> & {
+  resetSearchCapability(): void;
+  resumeBrowserTask(task: BrowserCheckpoint): void;
+  pauseBrowserTask(): void;
+  finishBrowserTask(event: { question?: string; message?: WorkspaceMessage; paused: boolean; interrupted: boolean;
+    awaiting: boolean; hasAnswer: boolean }): Promise<void>;
+  keepBrowserFiles(messageId: string, files: PageFile[]): void;
+};
+
+export function createTransport(currentOptions: () => RequestOptions, speed = createStreamSpeed()): AgentTransport {
   const deepSeekFileCache = createDeepSeekFileCache();
   // Scope a short-lived negative result to this chat and exact request configuration.
   let rejected: { scope: string; until: number } | undefined;
+  let browser: RequestOptions['browserContext'];
+  let continuation: BrowserCheckpoint | undefined;
+  let guidance: { id: string; text: string } | undefined;
+  let selectedFiles: { id: string; files: PageFile[] } | undefined;
   return {
     resetSearchCapability() { rejected = undefined; },
+    resumeBrowserTask(task) { continuation = task; },
+    pauseBrowserTask() { void browser?.task?.pause(); },
+    async finishBrowserTask({ question, message, ...event }) {
+      const { task, session } = browser ?? {};
+      if (!task || task.id !== question) return;
+      const tools = message?.role === 'assistant' ? message.parts.filter((part) =>
+        'state' in part && pageToolNames.some((name) => part.type === 'tool-' + name)) : [];
+      const declined = tools.some((part) => 'state' in part && (part.state === 'output-denied' ||
+        ('approval' in part && part.approval?.approved === false)));
+      const last = tools.at(-1);
+      const output = last && 'output' in last ? last.output : undefined;
+      const failed = Boolean(last && 'state' in last && (last.state === 'output-error' ||
+        output && typeof output === 'object' && ('error' in output || 'status' in output && output.status === 'skipped')));
+      if (session && !event.paused && !event.awaiting && !event.interrupted) {
+        await task.observe((check) => session.verify(check));
+      }
+      await task.finish({ ...event, declined, failed });
+    },
+    keepBrowserFiles(id, files) { selectedFiles = { id, files }; },
     async sendMessages(messageOptions) {
       const options = currentOptions();
       const scope = JSON.stringify([options.keyId, options.baseURL, options.connection.provider, options.connection.model,
@@ -84,6 +123,7 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
       let unavailable = Boolean(searchMode && rejected?.scope === scope && rejected.until > Date.now());
       const connection = await loadApiConnection(options.connection.provider, options.keyId, options.baseURL);
       if (!connection) throw new Error('API 配置或访问权限已变更，请检查聊天设置后重试。');
+      const describeError = (error: unknown) => requestError(error, options.connection, connection.baseURL);
       let speedRun: ReturnType<typeof speed.begin> | undefined;
       const signal = messageOptions.abortSignal;
       const stopSpeed = () => { finishSpeed(); };
@@ -93,14 +133,37 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
       }
       try {
         const webSearch = Boolean(searchMode && !unavailable);
+        const question = messageOptions.messages[lastUserIndex(messageOptions.messages)];
+        if (options.source && options.useWebAgent && question?.role === 'user') {
+          if (browser?.task?.id !== question.id || messageOptions.trigger === 'regenerate-message') {
+            const text = question.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+            const task = createBrowserTask(options.keyId, options.source, messageOptions.chatId, question.id, text, continuation);
+            const files = selectedFiles?.id === question.id && selectedFiles.files.length ? selectedFiles.files :
+              question.parts.flatMap((part) => part.type === 'file' && part.filename
+                ? [{ filename: part.filename, url: part.url, mediaType: part.mediaType }] : []);
+            browser = {
+              task, files, drafts: new Map(),
+              capabilities: createPageCapabilities(task.get().objective, Boolean(question.metadata?.scriptReference), files.length > 0),
+              tabs: createPageTabs(options.source, task.get().tabs, task.setTabs),
+            };
+            guidance = continuation && continuation.origin === task.get().origin && continuation.conversationId === messageOptions.chatId
+              ? { id: question.id, text: taskContinuation(continuation) } : undefined;
+            continuation = undefined;
+          }
+          await browser?.task?.start();
+        } else {
+          browser = undefined;
+          guidance = undefined;
+          continuation = undefined;
+        }
         let startedAt = Date.now();
-        let reportedTotal: number | undefined;
+        let segment: ReturnType<typeof requestUsage> | undefined;
         let searchCalls: number | undefined;
-        let completeTotals = true;
-        let completeOutput = true;
-        let sawStep = false;
-        const reportedFields = new Set<UsageField>();
         const previous = messageOptions.messages.at(-1);
+        // A tool approval resumes the same UI message. Keep its usage, never an earlier answer or regeneration.
+        const prior = browser && messageOptions.trigger !== 'regenerate-message' && previous?.role === 'assistant' &&
+          previous.metadata?.model === options.connection.model && previous.metadata.provider === options.connection.provider
+          ? previous.metadata : undefined;
         const activity = createSearchActivity(messageOptions.trigger !== 'regenerate-message' && previous?.role === 'assistant'
           ? previous.metadata?.searchSteps : undefined);
         let published = activity.steps;
@@ -112,8 +175,11 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
           published = activity.steps;
           return { searchRequested: true as const, ...(stepsChanged && { searchSteps: published }) };
         }
+        const messages = transportMessages(messageOptions.messages, { ...options, browserContext: browser }, webSearch).map((message): WorkspaceMessage =>
+          message.role === 'user' && message.id === guidance?.id
+            ? { ...message, parts: [...message.parts, { type: 'text', text: guidance.text }] } : message);
         const stream = await new DirectChatTransport({
-          agent: await createAgent({ ...options, webSearch, deepSeekFileCache }, connection.apiKey, () => {
+          agent: await createAgent({ ...options, webSearch, deepSeekFileCache, browserContext: browser }, connection.apiKey, () => {
             unavailable = true;
             rejected = { scope, until: Date.now() + 5 * 60_000 };
           }),
@@ -161,14 +227,7 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
             }
             if (part.type === 'finish-step') {
               activity.finish();
-              sawStep = true;
-              const step = requestUsage(part.usage, options.connection.provider);
-              for (const field of usageFields) {
-                if (step[field] !== undefined) reportedFields.add(field);
-              }
-              if (step.totalTokens === undefined) completeTotals = false;
-              else reportedTotal = (reportedTotal ?? 0) + step.totalTokens;
-              if (step.outputTokens === undefined) completeOutput = false;
+              segment = sumUsage(segment, requestUsage(part.usage, options.connection.provider));
               const search = part.providerMetadata?.dsquick;
               if (webSearch && !unavailable && search?.searchRequested === true) {
                 const count = tokenCount(search.searchCalls);
@@ -179,23 +238,18 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
             }
             if (part.type === 'finish') {
               activity.finish();
-              const usage = requestUsage(part.totalUsage, options.connection.provider);
-              if (sawStep) usage.totalTokens = completeTotals ? reportedTotal : undefined;
-              const tokens: Partial<Record<UsageField, number>> = {};
-              for (const field of usageFields) {
-                const value = usage[field];
-                if (value !== undefined && (!sawStep || reportedFields.has(field))) tokens[field] = value;
-              }
-              return { ...tokens, ...activityMetadata(), ...finishSpeed(completeOutput ? tokens.outputTokens : undefined),
-                durationMs: Math.max(0, Date.now() - startedAt) };
+              const usage = segment ?? requestUsage(part.totalUsage, options.connection.provider);
+              const tokens = sumUsage(prior, usage);
+              return { ...tokens, ...activityMetadata(), ...finishSpeed(usage.outputTokens),
+                durationMs: (prior?.durationMs ?? 0) + Math.max(0, Date.now() - startedAt) };
             }
             if (unavailable && part.type === 'start-step') return { searchUnavailable: true as const };
             const citation = webSearch && !unavailable && part.type === 'source' && part.sourceType === 'url' &&
               searchURLSchema.safeParse(part.url).success;
             return activityMetadata(citation);
           },
-          onError: (error) => requestError(error, options.connection),
-        }).sendMessages({ ...messageOptions, messages: transportMessages(messageOptions.messages, options, webSearch) });
+          onError: describeError,
+        }).sendMessages({ ...messageOptions, messages });
         // Some SDK transport failures reject a stream read instead of emitting an error part.
         const reader = stream.getReader();
         return new ReadableStream({
@@ -210,7 +264,7 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
             } catch (error) {
               reader.releaseLock();
               finishSpeed();
-              controller.error(signal?.aborted ? error : new Error(requestError(error, options.connection)));
+              controller.error(signal?.aborted ? error : new Error(describeError(error)));
             }
           },
           async cancel(reason) {
@@ -223,7 +277,7 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
       } catch (error) {
         finishSpeed();
         if (messageOptions.abortSignal?.aborted) throw error;
-        throw new Error(requestError(error, options.connection));
+        throw new Error(describeError(error));
       }
     },
     async reconnectToStream() { return null; },

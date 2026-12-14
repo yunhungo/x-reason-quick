@@ -16,6 +16,7 @@ const server = await createServer({
 after(() => server.close());
 const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/script-parser.ts');
 const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
+const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
@@ -24,7 +25,9 @@ const { transportMessages } = await server.ssrLoadModule('/extension/workspace/a
 const { pendingScriptActions, shouldResumeScriptActions } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
 const { pageClickInput } = await server.ssrLoadModule('/extension/web-agent/page-interaction.ts');
 const { createBrowserTask, taskContinuation } = await server.ssrLoadModule('/extension/web-agent/browser-task.ts');
+const { pagePermission, sitePolicyKey } = await server.ssrLoadModule('/extension/web-agent/site-policy.ts');
 const { taskBudget } = await server.ssrLoadModule('/extension/web-agent/task-runtime.ts');
+const { interactiveTools } = await server.ssrLoadModule('/extension/web-agent/interactive-tools.ts');
 const end = { paused: false, interrupted: false, awaiting: false, declined: false, failed: false, hasAnswer: true };
 const { taskTabURL } = await server.ssrLoadModule('/extension/web-agent/page-tabs.ts');
 
@@ -61,6 +64,34 @@ test('page scope ignores URL parameters and site scope retains exact scheme, hos
   assert.equal(matchesPage({ ...script, path: null }, new URL('http://localhost:8123/other')), true);
   assert.equal(matchesPage({ ...script, path: null }, new URL('http://localhost:8000/article')), false);
   assert.equal(hostPermission(url), 'http://localhost/*');
+});
+
+test('browser tools expand on demand, with stable order and separate site, edition and attachment limits', async () => {
+  const caps = createPageCapabilities('文章的标题是什么');
+  assert.deepEqual(caps.active('ask', true, false), ['inspectPage']);
+  assert.equal(caps.observe(), 'read');
+  const tools = createPageTools(null, null, false, { capabilities: caps });
+  assert.deepEqual(await tools.inspectPage.execute({ include: 'tabs' }, {}), { requested: 'tabs' });
+  assert.ok(caps.active('ask', false, false).includes('managePageTabs'));
+  caps.observe('form');
+  caps.observe('styles');
+  caps.observe('controls', 'screenshot');
+  const active = caps.active('auto', true, false);
+  assert.equal(new Set(active).size, active.length);
+  for (const name of ['clickPageElement', 'submitPageForm', 'handlePageDialog', 'runPageScript', 'capturePageScreenshot']) {
+    assert.ok(active.includes(name));
+  }
+  assert.ok(!active.includes('uploadPageFile'));
+  assert.deepEqual(caps.active('block', true, false), []);
+  assert.deepEqual(caps.active('read', true, false), caps.active('auto', true, true));
+  assert.ok(!caps.active('read', true, false).some((name) => /^(click|fill|run|save|submit|manage|handle)/.test(name)));
+  assert.ok(!caps.active('ask', false, false).includes('handlePageDialog'));
+  const reverse = createPageCapabilities('截图，点击，填写表单，生成主题脚本，打开新标签');
+  assert.deepEqual(reverse.active('auto', true, false), active);
+  assert.ok(createPageCapabilities('附件', false, true).active('ask', false, false).includes('uploadPageFile'));
+  assert.ok(createPageCapabilities('请继续', true).active('ask', false, false).includes('revisePageScript'));
+  assert.equal(pageClickInput.safeParse({ ref: 'e0123abcd.z', name: '下一页' }).success, true);
+  assert.equal(pageClickInput.safeParse({ ref: 'e1', name: '下一页' }).success, false);
 });
 
 const evidenceOptions = { keepToolHistory: false, keepTurnReasoning: true, keepHostedResults: false, keepCurrentToolResults: true };
@@ -153,6 +184,19 @@ test('image eviction counts only real screenshots and keeps errors and the origi
   assert.equal(messages[2].content[0].output.value[0].data, 'first-image');
 });
 
+test('ordinary clicks use explicit approval and a bounded postcondition', async () => {
+  const tools = createPageTools(null, null);
+  const input = { ref: crypto.randomUUID(), name: '展开评论', expect: { selector: '#comments', state: 'visible' } };
+  assert.equal(await tools.clickPageElement.needsApproval(input, { toolCallId: 'click', messages: [] }), true);
+  assert.equal(pageClickInput.safeParse(input).success, true);
+  for (const path of ['https://other.example/', '//other.example/', '/\\other.example/']) {
+    assert.equal(pageClickInput.safeParse({ ...input, expect: { path } }).success, false);
+  }
+  const output = await tools.clickPageElement.execute(input, { toolCallId: 'click', messages: [] });
+  assert.equal(output.dispatched, false);
+  assert.equal(output.status, 'blocked');
+});
+
 test('task checkpoint records uncertainty and blocks a second dispatch before verification', async () => {
   const source = { id: 7, url: 'https://example.com/article', host: 'example.com' };
   const task = createBrowserTask('profile', source, 'conversation', 'run', '展开评论');
@@ -170,6 +214,44 @@ test('task checkpoint records uncertainty and blocks a second dispatch before ve
   await task.pause();
   assert.equal((await click()).error !== undefined, true);
   assert.equal(changes, 1);
+});
+
+test('form preflight omits values and a handoff cannot write even if the field later changes', async (t) => {
+  const target = { tabId: 7, documentId: 'current-page', url: 'https://example.com/article' };
+  const source = { id: target.tabId, url: target.url, host: 'example.com' };
+  const checks = [];
+  const field = { name: '字段', ref: crypto.randomUUID() };
+  let result = { status: 'needs-user', detail: '请在网页上自行填写。' };
+  const original = globalThis.chrome;
+  globalThis.chrome = { scripting: { executeScript: async ({ args }) => {
+    if (args[1] === '字段') return [{ result: { elements: [{ ...field, selector: '#field' }] } }];
+    checks.push(args[1]);
+    return [{ result }];
+  } } };
+  t.after(() => {
+    if (original === undefined) delete globalThis.chrome;
+    else globalThis.chrome = original;
+  });
+  const task = createBrowserTask('profile', source, 'conversation', 'run', '填写表单');
+  const tools = createPageTools(source, target, false, { task });
+  await tools.inspectPage.execute({ query: '字段' }, {});
+  const input = { fields: [{ ...field, value: 'private' }] };
+  const options = { toolCallId: 'fill', messages: [] };
+  assert.equal(await tools.fillPageFields.needsApproval(input, options), false);
+  result = { status: 'verified', detail: '字段现已变化' };
+  assert.equal((await tools.fillPageFields.execute(input, options)).status, 'needs-user');
+  assert.deepEqual(checks, [{ kind: 'check-fields', input: { fields: [field] } }]);
+  assert.equal(await tools.fillPageFields.needsApproval(input, { ...options, toolCallId: 'ordinary' }), true);
+  await task.finish(end);
+  assert.equal(task.get().status, 'partial');
+  assert.match(taskContinuation(task.get()), /手动处理/);
+  assert.doesNotMatch(JSON.stringify(task.get()), /private/);
+  const resumed = createBrowserTask('profile', source, 'conversation', 'next', '继续网页任务', task.get());
+  await resumed.finish(end);
+  assert.equal(resumed.get().status, 'partial');
+  await resumed.observe(async () => false, true);
+  await resumed.finish(end);
+  assert.equal(resumed.get().status, 'answered');
 });
 
 test('task tabs resolve only same-origin routes, including the original port', () => {
@@ -208,6 +290,8 @@ test('drafts work before observation and page reads stay pinned without a per-to
   assert.equal(draft.origin, 'https://example.com');
   assert.equal(draft.path, '/article');
   assert.equal(draft.code, code);
+  const receipt = await tools.proposePageScript.toModelOutput({ output: { draft } });
+  assert.deepEqual(receipt.value, { draft: { name: draft.name, id: draft.id } });
   assert.ok((await tools.proposePageScript.execute({ ...proposal, code: 'document.body.remove()' }, invocation)).error);
 
   const messages = [
@@ -226,6 +310,11 @@ test('drafts work before observation and page reads stay pinned without a per-to
   const options = { connection, effort: 'off', source, useWebAgent: true };
   const sent = JSON.stringify(transportMessages(saved.messages, options, false));
   assert.ok(sent.includes('先前为此页面提议的脚本'));
+  assert.ok(!sent.includes('page.hide'));
+  const browserContext = { capabilities: createPageCapabilities('文章标题'), drafts: new Map() };
+  const ordinary = transportMessages(saved.messages, { ...options, browserContext }, false);
+  assert.ok(!JSON.stringify(ordinary).includes(draft.id));
+  assert.equal(browserContext.drafts.get(draft.id).code, code);
   assert.ok(!sent.includes('private=1'));
   assert.equal(transportMessages(saved.messages, { ...options, useWebAgent: false }, false).length, 1);
   const liveMessages = transportMessages(messages, options, false);
@@ -251,6 +340,10 @@ test('script discovery and revision use the local scoped library without reading
   assert.deepEqual(draft.base, { id: script.id, revision: 0 });
   assert.equal(draft.path, null);
   assert.notEqual(draft.id, script.id);
+  assert.equal((await tools.readPageScript.execute({ scriptId: draft.id }, call)).script.code, draft.code);
+  const otherSite = createPageTools({ id: 1, url: 'https://other.example/', host: 'other.example' }, null, false,
+    { drafts: new Map([[draft.id, draft]]) });
+  assert.ok((await otherSite.readPageScript.execute({ scriptId: draft.id }, call)).error);
 });
 
 test('run and save requests appear live, keep their outputs for the same turn and resume once', () => {
@@ -279,6 +372,15 @@ const target = { tabId: page.id, documentId: 'notes', url: page.url };
 const check = { tabId: page.id, path: '/notes', expect: { selector: '#receipt', state: 'visible', text: '已送达' } };
 function run(previous) {
   return createBrowserTask('profile', page, 'conversation', crypto.randomUUID(), '提交并检查回执', previous);
+}
+
+function mockSite(t, read) {
+  const original = globalThis.chrome;
+  globalThis.chrome = { storage: { local: { get: async (key) => ({ [key]: read(key) }) } } };
+  t.after(() => {
+    if (original === undefined) delete globalThis.chrome;
+    else globalThis.chrome = original;
+  });
 }
 
 test('runtime separates answers, approvals, blocked actions, refusals and confirmed outcomes', async () => {
@@ -363,4 +465,56 @@ test('task budget is cumulative across SDK approval requests and restored task i
   }
   assert.equal(changes, taskBudget.actions);
   assert.equal(operations.get().status, 'limit');
+});
+
+test('fresh field references cannot repeat an uncertain write to the same observed selector', async () => {
+  const task = run();
+  let writes = 0;
+  const session = {
+    target: () => target,
+    observedSelector: () => '#nickname',
+    fill: async () => { writes++; return { status: 'unverified', dispatched: true }; },
+  };
+  const { fillPageFields } = interactiveTools(session, { task });
+  const fill = (ref) => fillPageFields.execute({ fields: [{ ref, name: '昵称', value: 'private' }] }, { toolCallId: ref });
+  await fill('first-ref');
+  assert.match((await fill('second-ref')).error, /勿重复/);
+  assert.equal(writes, 1);
+  assert.doesNotMatch(JSON.stringify(task.get()), /private|nickname|first-ref/);
+});
+
+test('site policy permits only low risk automation, rechecks mode and enforces preflight at dispatch', async (t) => {
+  let mode = 'auto';
+  mockSite(t, (key) => key === sitePolicyKey ? { 'https://example.org': mode } : undefined);
+  let safe = false;
+  const sent = [];
+  const session = {
+    target: () => target, checkClick: async () => safe ? 'navigate' : 'confirm', observedSelector: () => undefined,
+    click: async (...args) => { sent.push(args[3]); return { status: 'verified' }; },
+  };
+  const tools = interactiveTools(session, {});
+  const options = { toolCallId: 'button' };
+  for (const name of ['submitPageForm', 'uploadPageFile', 'handlePageDialog']) {
+    assert.equal(await tools[name].needsApproval({}, options), true);
+  }
+  assert.equal(await tools.managePageTabs.needsApproval({ action: 'close' }, options), true);
+  assert.equal(pagePermission('auto', 'save-style'), 'confirm');
+  assert.equal(pagePermission('read', 'navigate'), 'deny');
+  assert.equal(pagePermission('block', 'fill'), 'deny');
+  const input = { name: '展开', ref: 'ref' };
+  assert.equal(await tools.clickPageElement.needsApproval(input, options), true);
+  safe = true;
+  assert.equal(await tools.clickPageElement.needsApproval(input, options), false);
+  mode = 'ask';
+  assert.match((await tools.clickPageElement.execute(input, options)).error, /变更/);
+  assert.deepEqual(sent, []);
+  mode = 'auto';
+  assert.equal(await tools.clickPageElement.needsApproval(input, options), false);
+  await tools.clickPageElement.execute(input, options);
+  assert.deepEqual(sent, ['auto']);
+  session.checkClick = async () => 'manual';
+  assert.equal(await tools.submitPageForm.needsApproval(input, options), false);
+  session.checkClick = async () => 'confirm';
+  assert.equal((await tools.submitPageForm.execute(input, options)).status, 'needs-user');
+  assert.deepEqual(sent, ['auto']);
 });

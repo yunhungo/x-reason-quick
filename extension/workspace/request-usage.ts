@@ -13,11 +13,26 @@ export function tokenCount(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
+type ReportedUsage = Partial<Record<UsageField, number>>;
+
+// A missing count is unknown, even when another step reported an explicit zero.
+export function sumUsage(first: Partial<Record<UsageField, number | null>> | undefined, next: ReportedUsage) {
+  const totals: ReportedUsage = {};
+  for (const field of usageFields) {
+    const previous = first ? tokenCount(first[field]) : 0;
+    const value = next[field];
+    if (previous === undefined || value === undefined) continue;
+    const sum = tokenCount(previous + value);
+    if (sum !== undefined) totals[field] = sum;
+  }
+  return totals;
+}
+
 function usageDetail(value: unknown, key: string): unknown {
   return value && typeof value === 'object' && Object.hasOwn(value, key) ? Reflect.get(value, key) : undefined;
 }
 
-export function requestUsage(usage: LanguageModelUsage, provider: ProviderId): Partial<Record<UsageField, number>> {
+export function requestUsage(usage: LanguageModelUsage, provider: ProviderId): ReportedUsage {
   const raw = usage.raw;
   let input = tokenCount(usage.inputTokens);
   let output = tokenCount(usage.outputTokens);
