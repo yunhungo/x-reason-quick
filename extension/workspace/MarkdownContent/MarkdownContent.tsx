@@ -10,6 +10,7 @@ import type { SearchSource } from '@/extension/workspace/search-activity';
 import { MarkdownBlockGroup } from './MarkdownBlockGroup';
 import { advanceMarkdownBlocks, createIncrementalMarkdownSplitter } from './markdown-blocks';
 import { useDoubleBufferedText } from './useDoubleBufferedText';
+import { useTextReveal } from './use-text-reveal';
 import './MarkdownContent.scss';
 
 const blockGroupSize = 32;
@@ -17,6 +18,7 @@ type Props = { text: string; streaming: boolean; citations?: readonly SearchSour
 
 export const MarkdownContent = memo(function MarkdownContent({ text, streaming, citations, citationAnchors }: Props) {
   const buffered = useDoubleBufferedText(text, streaming);
+  const root = useTextReveal(buffered, streaming);
   const committed = useRef<ReturnType<typeof createIncrementalMarkdownSplitter> | null>(null);
   const blocks = useMemo(() => advanceMarkdownBlocks(
     committed.current ?? createIncrementalMarkdownSplitter(), buffered, streaming,
@@ -33,7 +35,7 @@ export const MarkdownContent = memo(function MarkdownContent({ text, streaming, 
     return result;
   }, [blocks.settled]);
 
-  return <div className='markdown-content'>
+  return <div ref={root} className='markdown-content'>
     {groups.map(({ blocks: settled, offset }, index) =>
       <MarkdownBlockGroup key={index} blocks={settled} offset={offset} active={index === groups.length - 1 ? blocks.active : ''}
         citations={citations} citationAnchors={citationAnchors} />)}

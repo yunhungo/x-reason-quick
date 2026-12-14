@@ -111,3 +111,12 @@
     }
   }
 }
+
+// Match the eight paint phases in use-text-reveal. No extra inline boxes or layout changes.
+@media (prefers-reduced-motion: no-preference) {
+  @each $index, $alpha in (0: 8%, 1: 18%, 2: 33%, 3: 51%, 4: 68%, 5: 81%, 6: 91%, 7: 97%) {
+    .markdown-content ::highlight(dsquick-ink-#{$index}) {
+      color: color-mix(in srgb, currentColor $alpha, transparent);
+    }
+  }
+}
