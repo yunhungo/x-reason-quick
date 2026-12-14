@@ -43,7 +43,11 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
   const showDrafts = options.browserContext?.capabilities?.showDrafts ?? true;
   return context.flatMap((message, index): WorkspaceMessage[] => {
     if (message.role === 'user' && message.metadata) {
-      const { quotes, scriptReference, ...metadata } = message.metadata;
+      const { quotes, scriptReference, pageExcerpt, quickPage, ...metadata } = message.metadata;
+      if (quickPage && index === start) {
+        if (!pageExcerpt) throw new Error('网页内容已失效，请在目标网页新建会话后重试。');
+        return [{ ...message, metadata, parts: [...message.parts, { type: 'text', text: pageExcerpt }] }];
+      }
       const validated = messageQuotesSchema.parse(quotes);
       const reference = agentPage && index === start && scriptReference && matchesPage(scriptReference, agentPage)
         ? `用户指定的网页脚本 ${JSON.stringify({ name: scriptReference.name, scriptId: scriptReference.id })}` : '';
@@ -117,7 +121,10 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
     },
     keepBrowserFiles(id, files) { selectedFiles = { id, files }; },
     async sendMessages(messageOptions) {
-      const options = currentOptions();
+      const question = messageOptions.messages[lastUserIndex(messageOptions.messages)];
+      const current = currentOptions();
+      const options = question?.metadata?.quickPage
+        ? { ...current, webSearch: false, useWebAgent: false, usePageSelection: false } : current;
       const scope = JSON.stringify([options.keyId, options.baseURL, options.connection.provider, options.connection.model,
         options.effort, options.serviceTier, options.usePageSelection, Boolean(options.useWebAgent)]);
       const searchMode = options.webSearch && webSearchMode(options.connection);
@@ -134,7 +141,6 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
       }
       try {
         const webSearch = Boolean(searchMode && !unavailable);
-        const question = messageOptions.messages[lastUserIndex(messageOptions.messages)];
         if (options.source && options.useWebAgent && question?.role === 'user') {
           if (browser?.task?.id !== question.id || messageOptions.trigger === 'regenerate-message') {
             const text = question.parts.flatMap((part) => part.type === 'text' && !part.providerMetadata?.dsquick ? [part.text] : []).join('\n');

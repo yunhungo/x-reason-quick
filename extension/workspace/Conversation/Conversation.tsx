@@ -22,6 +22,8 @@ import type { Draft } from '@/extension/workspace/Workspace/Workspace';
 import type { PageSource } from '@/extension/workspace/page-source';
 import { samePageSite } from '@/extension/workspace/page-source';
 import { ChatComposer } from '@/extension/workspace/ChatComposer/ChatComposer';
+import { QuickPrompts } from '@/extension/workspace/QuickPrompts/QuickPrompts';
+import type { PagePrompt } from '@/extension/workspace/QuickPrompts/page-prompt';
 import { Thread } from '@/extension/workspace/Thread/Thread';
 import { ComposerPrompt } from '@/extension/workspace/Thread/ComposerPrompt';
 import { HistorySwitcher } from '@/extension/workspace/HistorySwitcher/HistorySwitcher';
@@ -332,9 +334,9 @@ export default function Conversation({ id, entry, connection, preferred, profile
     setHistoryOpen(false);
     onOpenSettings();
   }, [onOpenSettings]);
-  async function sendQuestion(parts: WorkspaceMessage['parts'], { pendingQuotes, script, continueOn, files = [] }: {
+  async function sendQuestion(parts: WorkspaceMessage['parts'], { pendingQuotes, script, continueOn, files = [], quick }: {
     pendingQuotes?: ComposerQuote[]; script?: ScriptReference; continueOn?: PageSource;
-    files?: PageFile[];
+    files?: PageFile[]; quick?: PagePrompt;
   } = {}) {
     if (!parts.length || !connected || locked || sending.current) return;
     sending.current = true;
@@ -342,15 +344,23 @@ export default function Conversation({ id, entry, connection, preferred, profile
       const attachedQuotes = messageQuotesSchema.parse(pendingQuotes);
       const submitted: WorkspaceMessage = { id: crypto.randomUUID(), role: 'user', parts,
         metadata: { createdAt: Date.now(), ...(attachedQuotes?.length && { quotes: attachedQuotes }),
-          ...(script && { scriptReference: script }) } };
+          ...(script && { scriptReference: script }),
+          ...(quick && 'context' in quick && { quickPage: true, pageExcerpt: quick.context }) } };
       scripts.close();
       taskPaused.current = false;
-      pageTurn.current = continueOn ?? (useWebAgent ? source : null);
+      pageTurn.current = continueOn ?? (useWebAgent && !quick ? source : null);
       transport.keepBrowserFiles(submitted.id, pageTurn.current ? files : []);
       resumedScriptCalls.current.clear();
       if (attachedQuotes?.length) setQuotes([]);
       if (script) setScriptReference(undefined);
       const next = [...chat.messages, submitted];
+      if (quick && 'answer' in quick) {
+        next.push({ id: crypto.randomUUID(), role: 'assistant', metadata: { createdAt: Date.now() },
+          parts: [{ type: 'text', text: quick.answer }] });
+        chat.setMessages(next);
+        await persist(next);
+        return;
+      }
       if (await persist(next)) await chat.sendMessage(submitted);
       else chat.setMessages(next);
     } finally { sending.current = false; }
@@ -447,6 +457,8 @@ export default function Conversation({ id, entry, connection, preferred, profile
   const sidebar = { updatedTimes, locked, error: historyError, onSettings: onOpenSettings };
 
   const lastQuestionIndex = lastUserIndex(chat.messages);
+  const lastQuestion = chat.messages[lastQuestionIndex]?.metadata;
+  const expiredPrompt = lastQuestion?.quickPage && !lastQuestion.pageExcerpt;
   const errorText = running ? '' : chat.error?.message || latest?.metadata?.failure ||
     (incomplete === 'interrupted' ? '回复中断了。' : incomplete === 'filtered' ? '服务过滤了本轮回复。' : '');
   const task = browser.task;
@@ -464,7 +476,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
       if (!await persist(next)) return;
       scripts.close();
       taskPaused.current = false;
-      pageTurn.current = useWebAgent ? source : null;
+      pageTurn.current = useWebAgent && !next.at(-1)?.metadata?.quickPage ? source : null;
       resumedScriptCalls.current.clear();
       chat.setMessages(next);
       captureCompletedReplies(next, true);
@@ -490,12 +502,20 @@ export default function Conversation({ id, entry, connection, preferred, profile
     prompt = <ComposerPrompt className='conversation-error' alert actions={
       <button type='button' className='quiet-control' disabled={saving} onClick={() => void persist(chat.messages)}>重新保存</button>
     }>{saveError}</ComposerPrompt>;
+  } else if (expiredPrompt && !running && (errorText || latest?.role === 'user')) {
+    prompt = <ComposerPrompt className='conversation-error' alert
+      actions={<button type='button' className='quiet-control' disabled={locked} onClick={navigation.onNew}>新对话</button>}>
+      未保留网页原文，请在新对话中重新提问。
+    </ComposerPrompt>;
   } else if (errorText && !recovery) {
     prompt = <ComposerPrompt className='conversation-error' alert
       actions={lastQuestionIndex >= 0 && <button type='button' className='quiet-control' disabled={locked || !connected}
         onClick={() => void retryQuestion()}>重试</button>}>
       {errorText}
     </ComposerPrompt>;
+  } else if (!chat.messages.length && connected && source && !locked && !attachedScript && !quotes.length && browser.mode !== 'block') {
+    prompt = <QuickPrompts key={JSON.stringify([source.id, source.url, connection.model])} source={source}
+      onAsk={(quick) => void sendQuestion([{ type: 'text', text: quick.question }], { quick })} />;
   }
 
   const scriptMenu = scripts.url && <WebScriptsPopup key={scripts.url.href} url={scripts.url} toolbar={toolbarActions}
@@ -542,7 +562,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
               error={errorText} hint={resumeReason || resumeHint} resume={resumePageTask} />}
             {!recovery && latest?.role === 'assistant' && (incomplete === 'length' || incomplete === 'stopped') && !errorText && !running && <button type='button'
               className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void sendQuestion([{ type: 'text', text: '继续回答' }])}>继续回答</button>}
-            {!recovery && latest?.role === 'user' && latest.metadata?.createdAt && !saveError && !errorText && !running && !saving && !sending.current && <button type='button' className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void retryQuestion()}>重试</button>}
+            {!recovery && !expiredPrompt && latest?.role === 'user' && latest.metadata?.createdAt && !saveError && !errorText && !running && !saving && !sending.current && <button type='button' className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void retryQuestion()}>重试</button>}
       </Thread>
       {scripts.url && scripts.dialog?.kind === 'edit' && <WebScriptEditorDialog key={scripts.dialog.draft.id}
         initial={scripts.dialog.draft} controls={scripts.controls} onDismiss={scripts.close} />}

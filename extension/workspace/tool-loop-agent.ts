@@ -160,4 +160,6 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
   });
 }
 
-export type WorkspaceMessage = InferAgentUIMessage<Awaited<ReturnType<typeof createAgent>>, NonNullable<HistoryMessage['metadata']>>;
+// The page excerpt is available for retries in memory. The history schema deliberately drops it.
+export type WorkspaceMessage = InferAgentUIMessage<Awaited<ReturnType<typeof createAgent>>,
+  NonNullable<HistoryMessage['metadata']> & { pageExcerpt?: string }>;

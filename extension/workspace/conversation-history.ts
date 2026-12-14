@@ -36,6 +36,7 @@ export const messageMetadata = z.object({
   pageScripts: z.array(scriptDraftSchema).optional().catch(undefined),
   browserSteps: browserTraceSchema.optional().catch(undefined),
   contextStart: z.literal(true).optional(),
+  quickPage: z.literal(true).optional(),
   contextTokens: tokenCount,
   contextFolded: tokenCount,
   contextEstimated: z.boolean().optional().catch(undefined),

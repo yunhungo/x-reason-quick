@@ -36,6 +36,7 @@ const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/cha
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const { createTranscript, transcript, toThreadMessage } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
 const { transportMessages } = await server.ssrLoadModule('/extension/workspace/agent.ts');
+const { linkAnswer, textPrompt } = await server.ssrLoadModule('/extension/workspace/QuickPrompts/page-prompt.ts');
 const { pendingScriptActions, shouldResumeScriptActions } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
 const { samePageSite } = await server.ssrLoadModule('/extension/workspace/page-source.ts');
 const { pageClickInput } = await server.ssrLoadModule('/extension/web-agent/page-interaction.ts');
@@ -89,6 +90,34 @@ test('a refreshed page keeps the agent enabled only in its original tab and site
   assert.equal(samePageSite(initial, { ...initial, id: 8 }), false);
   assert.equal(samePageSite(initial, { ...initial, url: 'https://example.com:8443/next' }), false);
   assert.equal(samePageSite(initial, null), false);
+});
+
+test('quick page prompts only send the excerpt for the originating request and keep it out of saved history', () => {
+  const content = '正文原文 123';
+  const prompt = textPrompt('summary', content, false, false);
+  const options = { connection: { provider: 'custom', model: 'example' }, source: null, usePageSelection: false };
+  const question = { role: 'user', id: 'first', parts: [{ type: 'text', text: prompt.question }],
+    metadata: { quickPage: true, pageExcerpt: prompt.context } };
+  const sent = transportMessages([question], options, false);
+  assert.equal(sent[0].parts.length, 2);
+  assert.equal(JSON.stringify(sent).split(content).length, 2);
+  assert.equal(sent[0].metadata.pageExcerpt, undefined);
+  const saved = transcript([question]);
+  assert.doesNotMatch(JSON.stringify(saved), /正文原文/);
+  assert.throws(() => transportMessages(saved, options, false), /已失效/);
+  const followUp = { role: 'user', id: 'next', parts: [{ type: 'text', text: '请再精简一点' }] };
+  assert.doesNotMatch(JSON.stringify(transportMessages([question, followUp], options, false)), /正文原文/);
+  assert.match(textPrompt('translate', content, true, false).question, /选中/);
+  assert.match(textPrompt('translate', content, false, true).question, /片段/);
+  assert.throws(() => textPrompt('summary', '  ', false, false), /正文/);
+});
+
+test('local link lists escape page-supplied Markdown and explicitly identify partial lists', () => {
+  const answer = linkAnswer({ entries: [['https://example.org/help', '[伪装](outside)']], truncated: true });
+  assert.match(answer, /\\\[伪装\\\]/);
+  assert.ok(answer.includes('](<https://example.org/help>)'));
+  assert.match(answer, /前 1 条/);
+  assert.throws(() => linkAnswer({ entries: [], truncated: false }), /没有可提取/);
 });
 
 test('the page prompt sits above the composer outside the transcript and offers just two direct choices', () => {

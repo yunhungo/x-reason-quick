@@ -5,7 +5,7 @@
  */
 type IconName = 'copy' | 'open' | 'settings' | 'globe' | 'plus' | 'arrow-up' | 'stop' | 'quote' | 'close'
   | 'chevron-down' | 'check' | 'thinking' | 'usage' | 'page' | 'search' | 'link' | 'agent' | 'script'
-  | 'trash' | 'save' | 'code' | 'play' | 'undo' | 'edit' | 'external';
+  | 'trash' | 'save' | 'code' | 'play' | 'undo' | 'edit' | 'external' | 'summary' | 'translate';
 
 export function WorkspaceIcon({ name }: { name: IconName }) {
   return (

@@ -27,7 +27,7 @@ export const snapshotLimits = {
 
 // Chrome serializes the function without its module scope. Pass the limits explicitly.
 export function snapshotPage(expectedURL: string, query: string, selector: string, view: PageView,
-  limits: typeof snapshotLimits, selectors: string[] = []) {
+  limits: typeof snapshotLimits & { textOnly?: boolean }, selectors: string[] = []) {
   if (location.href !== expectedURL || !document.body) return { error: '来源网页已变化，请重新发起请求。' };
 
   const excluded = 'script, style, template, noscript, iframe, [hidden], [inert], [aria-hidden="true"], [contenteditable], [data-dsquick], input[type="hidden"]';
@@ -119,7 +119,8 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
     if (candidates.length > limits.targeted) break;
   }
   let visited = 0;
-  if (!exactQuery) {
+  // Text-only requests keep headings in reading order and skip the separate element scan.
+  if (!exactQuery && !limits.textOnly) {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
       acceptNode: (node) => node instanceof Element && node.matches(excluded) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
     });
@@ -245,7 +246,8 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
 
   let excerpt = '';
   if (view === 'read' && !term && !exactQuery) {
-    const main = document.querySelector('main,[role="main"],article') ?? document.body;
+    const main = document.querySelector('main,[role="main"]') ??
+      (document.getElementsByTagName('article').length === 1 ? document.querySelector('article') : null) ?? document.body;
     const omit = `${excluded}, ${fields}, form, label, button, nav, [role="button"], [role="navigation"], [role="toolbar"]`;
     const text = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
       acceptNode: (node) => node instanceof Element

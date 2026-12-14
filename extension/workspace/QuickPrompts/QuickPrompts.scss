@@ -1,0 +1,52 @@
+/*
+ * @created 2026-12-14
+ * @description 使用紧凑的浮动按钮展示空会话快捷提问
+ * @author yunhungo
+ */
+.quick-prompts {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: var(--agent-sm);
+  max-inline-size: 100%;
+  padding-block-end: var(--agent-xs);
+  user-select: none;
+}
+.quick-prompt {
+  --prompt-color: var(--accent-text);
+  &[data-kind='translate'] { --prompt-color: light-dark(#7744b6, #c6a7ff); }
+  &[data-kind='links'] { --prompt-color: var(--agent-positive); }
+
+  min-block-size: var(--agent-action);
+  padding: 6px clamp(8px, 2.5vw, 14px);
+  gap: 6px;
+  background: color-mix(in srgb, var(--popover) 75%, transparent);
+  border-color: var(--glass-edge);
+  border-radius: 999px;
+  box-shadow: inset 0 1px var(--glass-shine), 0 2px 5px var(--glass-shadow);
+  backdrop-filter: blur(14px) saturate(140%);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+
+  .workspace-icon { color: var(--prompt-color); inline-size: 16px; block-size: 16px; }
+  &:hover:enabled, &:focus-visible {
+    background: color-mix(in srgb, var(--prompt-color) 7%, var(--popover));
+    border-color: color-mix(in srgb, var(--prompt-color) 32%, transparent);
+  }
+  &:active:enabled { background: color-mix(in srgb, var(--prompt-color) 12%, var(--popover)); }
+  @media (prefers-reduced-transparency: reduce) { background: var(--popover); backdrop-filter: none; }
+}
+.quick-error {
+  flex-basis: 100%;
+  background: var(--popover);
+  box-shadow: var(--shadow);
+  color: var(--error);
+  font-size: 13px;
+  white-space: normal;
+}
+@media (max-width: 350px) {
+  .quick-prompts { gap: var(--agent-xs); }
+  .quick-prompt { font-size: 12px; padding-inline: 6px; gap: var(--agent-xs); }
+}
