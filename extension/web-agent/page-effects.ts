@@ -3,12 +3,15 @@
  * @description 在隔离世界中应用、查询及撤销当前文档的样式脚本
  * @author yunhungo
  */
-import type { PageRule, RunningScript, ScriptEdit, ScriptScope } from './script-contract';
-import type { ScriptEffectReport } from './script-protocol';
+import type { PageRule, RunningScript, ScriptEdit } from './script-contract';
+import type { ScriptEffectReport, ScriptExecution } from './script-protocol';
 
-type CompiledScript = ScriptEdit & { rules: PageRule[]; replaces?: string };
+// Chrome drops null properties in executeScript arguments. An absent field must never mean site-wide.
+export type CompiledScript = Omit<ScriptEdit, 'path'> & {
+  scope: 'site' | { path: string }; rules: PageRule[]; replaces?: string;
+};
 export type PageEffect =
-  | { kind: 'status' }
+  | { kind: 'status'; scriptId?: string }
   | { kind: 'validate' | 'run'; script: CompiledScript }
   | { kind: 'pause' | 'remove'; id: string }
   | { kind: 'save'; script: CompiledScript; previewId: string }
@@ -16,13 +19,13 @@ export type PageEffect =
 
 // Chrome serializes this function for the isolated world.
 export function updatePageEffects(expectedURL: string, effect: PageEffect):
-  { running: (RunningScript & { report?: ScriptEffectReport })[] } | { error: string } {
+  { execution?: ScriptExecution; running: (RunningScript & { report?: ScriptEffectReport })[] } | { error: string } {
   if (location.href !== expectedURL) return { error: '网页已切换，请重新打开脚本管理。' };
-  type ActiveScript = Omit<CompiledScript, 'rules'> & { sheet: CSSStyleSheet; auto: boolean; report?: ScriptEffectReport };
-  type DocumentEffects = { active: Map<string, ActiveScript>; paused: Set<string> };
+  type ActiveScript = CompiledScript & { sheet: CSSStyleSheet; auto: boolean; time: number; report?: ScriptEffectReport };
+  type DocumentEffects = { active: Map<string, ActiveScript>; paused: Set<string>; attempts: Map<string, ScriptExecution> };
   const world = globalThis as typeof globalThis & { dsquickWebScriptEffects?: DocumentEffects };
-  const matches = ({ origin, path }: ScriptScope) =>
-    location.origin === origin && (path === null || path === location.pathname);
+  const matches = ({ origin, scope }: Pick<CompiledScript, 'origin' | 'scope'>) =>
+    location.origin === origin && (scope === 'site' || scope?.path === location.pathname);
   function managedSheets(current: DocumentEffects | undefined) {
     return new Set(Array.from(current?.active.values() ?? [], ({ sheet }) => sheet));
   }
@@ -91,7 +94,7 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect):
   let state = world.dsquickWebScriptEffects;
   function installState(): DocumentEffects {
     if (state) return state;
-    const current: DocumentEffects = { active: new Map(), paused: new Set() };
+    const current: DocumentEffects = { active: new Map(), paused: new Set(), attempts: new Map() };
     let path = location.pathname;
     window.navigation?.addEventListener('currententrychange', () => {
       if (path === location.pathname) return;
@@ -107,6 +110,7 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect):
     return current;
   }
   function apply(active: Map<string, ActiveScript>, script: CompiledScript, auto: boolean) {
+    if (!matches(script)) throw new Error('脚本不适用于当前网页。');
     const previous = active.get(script.id);
     const sheet = previous?.code === script.code ? previous.sheet : compile(script);
     if (!auto) {
@@ -114,8 +118,10 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect):
         if (id !== script.id && applied.replaces === (script.replaces ?? script.id)) active.delete(id);
       }
     }
-    const { rules: _rules, ...details } = script;
-    active.set(script.id, { ...details, sheet, auto });
+    const same = previous?.code === script.code && previous.auto === auto && effect.kind !== 'run';
+    active.set(script.id, { ...script, sheet, auto, time: same ? previous.time : Date.now(),
+      report: same ? previous.report : undefined });
+    state?.attempts.delete(script.id);
   }
 
   try {
@@ -132,6 +138,9 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect):
       state.active.delete(effect.id);
       if (effect.kind === 'pause') state.paused.add(effect.id);
       else state.paused.delete(effect.id);
+      const last = state.attempts.get(effect.id);
+      if (effect.kind === 'remove') state.attempts.delete(effect.id);
+      else state.attempts.set(effect.id, { ...last, status: 'paused', time: Date.now(), error: undefined });
     }
     if (effect.kind === 'save' && state) {
       const { script, previewId } = effect;
@@ -151,7 +160,9 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect):
       for (const script of effect.scripts) {
         const previous = state.active.get(script.id);
         if (state.paused.has(script.id) || previous && !previous.auto) continue;
-        try { apply(state.active, script, true); } catch {
+        try { apply(state.active, script, true); } catch (error) {
+          state.attempts.set(script.id, { status: 'failed', auto: true, time: Date.now(),
+            error: error instanceof Error ? error.message : '自动运行失败。' });
           // A single invalid rule must not prevent other automatic scripts from running.
           state.active.delete(script.id);
         }
@@ -163,9 +174,23 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect):
       if (active) active.report = readReport();
     }
     const sheets = new Set(document.adoptedStyleSheets);
-    return { running: [...state?.active.values() ?? []].flatMap(({ id, name, sheet, report }) =>
+    let execution: ScriptExecution | undefined;
+    if (effect.kind === 'status' && effect.scriptId) {
+      const id = effect.scriptId;
+      const active = state?.active.get(id);
+      execution = state?.attempts.get(id) ?? { status: 'inactive' };
+      if (active && sheets.has(active.sheet) && execution.status !== 'failed') {
+        // Count matches only when queried. The page can add content after the script runs.
+        const matched = active.rules.filter((rule) => document.querySelector(appliedSelector(rule))).length;
+        execution = { status: 'running', time: active.time, auto: active.auto, rules: active.rules.length, matched };
+      }
+    }
+    return { ...(execution && { execution }), running: [...state?.active.values() ?? []].flatMap(({ id, name, sheet, report }) =>
       sheets.has(sheet) ? [{ id, name, report }] : []) };
   } catch (error) {
-    return { error: error instanceof Error ? error.message : '无法应用网页脚本。' };
+    const detail = error instanceof Error ? error.message : '无法应用网页脚本。';
+    if (effect.kind === 'run') installState().attempts.set(effect.script.id,
+      { status: 'failed', auto: false, time: Date.now(), error: detail });
+    return { error: detail };
   }
 }

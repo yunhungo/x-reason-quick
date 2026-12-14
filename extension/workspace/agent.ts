@@ -83,7 +83,7 @@ type AgentTransport = ChatTransport<WorkspaceMessage> & {
   resumeBrowserTask(task: BrowserCheckpoint): void;
   pauseBrowserTask(): void;
   finishBrowserTask(event: { question?: string; message?: WorkspaceMessage; paused: boolean; interrupted: boolean;
-    awaiting: boolean; hasAnswer: boolean }): Promise<void>;
+    awaiting: boolean; hasAnswer: boolean; script?: 'delivered' | 'declined' }): Promise<void>;
   keepBrowserFiles(messageId: string, files: PageFile[]): void;
 };
 
@@ -99,12 +99,12 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
     resetSearchCapability() { rejected = undefined; },
     resumeBrowserTask(task) { continuation = task; },
     pauseBrowserTask() { void browser?.task?.pause(); },
-    async finishBrowserTask({ question, message, ...event }) {
+    async finishBrowserTask({ question, message, script, ...event }) {
       const { task, session } = browser ?? {};
       if (!task || task.id !== question) return;
       const tools = message?.role === 'assistant' ? message.parts.filter((part) =>
         'state' in part && pageToolNames.some((name) => part.type === 'tool-' + name)) : [];
-      const declined = tools.some((part) => 'state' in part && (part.state === 'output-denied' ||
+      const declined = script === 'declined' || tools.some((part) => 'state' in part && (part.state === 'output-denied' ||
         ('approval' in part && part.approval?.approved === false)));
       const last = tools.at(-1);
       const output = last && 'output' in last ? last.output : undefined;
@@ -137,20 +137,23 @@ export function createTransport(currentOptions: () => RequestOptions, speed = cr
         const question = messageOptions.messages[lastUserIndex(messageOptions.messages)];
         if (options.source && options.useWebAgent && question?.role === 'user') {
           if (browser?.task?.id !== question.id || messageOptions.trigger === 'regenerate-message') {
-            const text = question.parts.flatMap((part) => part.type === 'text' ? [part.text] : []).join('\n');
+            const text = question.parts.flatMap((part) => part.type === 'text' && !part.providerMetadata?.dsquick ? [part.text] : []).join('\n');
             const task = createBrowserTask(options.keyId, options.source, messageOptions.chatId, question.id, text, continuation);
             const files = selectedFiles?.id === question.id && selectedFiles.files.length ? selectedFiles.files :
               question.parts.flatMap((part) => part.type === 'file' && part.filename
                 ? [{ filename: part.filename, url: part.url, mediaType: part.mediaType }] : []);
             browser = {
               task, files, drafts: new Map(),
-              capabilities: createPageCapabilities(task.get().objective, Boolean(question.metadata?.scriptReference), files.length > 0),
+              capabilities: createPageCapabilities(task.get().objective, Boolean(question.metadata?.scriptReference), files.length > 0, text),
               tabs: createPageTabs(options.source, task.get().tabs, task.setTabs),
             };
             guidance = continuation && continuation.origin === task.get().origin && continuation.conversationId === messageOptions.chatId
               ? { id: question.id, text: taskContinuation(continuation) } : undefined;
             continuation = undefined;
           }
+          const latest = messageOptions.messages.at(-1);
+          if (latest?.role === 'assistant' && latest.parts.some((part) => part.type === 'tool-savePageScript'))
+            browser?.capabilities?.closeSave();
           await browser?.task?.start();
         } else {
           browser = undefined;

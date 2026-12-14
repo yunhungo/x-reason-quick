@@ -58,7 +58,7 @@ import { WebScriptEditorDialog } from '@/extension/workspace/WebScriptsDialog/We
 import { SaveWebScriptDialog } from '@/extension/workspace/WebScriptsDialog/SaveWebScriptDialog';
 import { PageScriptContext } from '@/extension/workspace/WebScriptsDialog/page-script-context';
 import { useScriptSession } from '@/extension/workspace/WebScriptsDialog/use-script-session';
-import { pendingScriptActions, shouldResumeScriptActions } from '@/extension/workspace/script-tool-actions';
+import { pendingScriptActions, scriptOutcome, shouldResumeScriptActions } from '@/extension/workspace/script-tool-actions';
 import type { ScriptAction } from '@/extension/workspace/script-tool-actions';
 import { PendingPageScript } from './PendingPageScript';
 import './Conversation.scss';
@@ -244,10 +244,12 @@ export default function Conversation({ id, entry, connection, preferred, profile
       const hasReceipt = last?.role === 'assistant' && hasBrowserReceipt(last.parts);
       const pendingActions = pendingScriptActions(last);
       if (pageTurn.current) {
+        const script = scriptOutcome(last);
+        const awaiting = Boolean(pendingActions.length || last?.parts.some(isPageApproval));
         void transport.finishBrowserTask({
-          question: messages[lastUserIndex(messages)]?.id, message: last, hasAnswer,
-          paused: taskPaused.current || isAbort, awaiting: Boolean(pendingActions.length || last?.parts.some(isPageApproval)),
-          interrupted: Boolean(outcome) || finishReason === 'tool-calls' && !pendingActions.length && !last?.parts.some(isPageApproval),
+          question: messages[lastUserIndex(messages)]?.id, message: last, script, hasAnswer: hasAnswer || script === 'delivered',
+          paused: taskPaused.current || isAbort, awaiting,
+          interrupted: Boolean(outcome) || finishReason === 'tool-calls' && !awaiting && !script,
         });
       }
       const hasTools = pendingActions.length || hasReceipt || last?.parts.some(isPageApproval);

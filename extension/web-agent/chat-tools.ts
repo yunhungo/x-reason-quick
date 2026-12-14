@@ -86,8 +86,10 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
     };
     async function execute({ scriptId }: z.infer<typeof scriptKey>, { abortSignal }: { abortSignal?: AbortSignal }):
       Promise<ScriptActionResult> {
-      const document = session.target();
       const skipped = (detail: string) => ({ status: 'skipped' as const, scriptId, detail });
+      // A provider may emit an unadvertised tool call. It cannot open a save prompt or persist a draft.
+      if (kind === 'save') return skipped('保留草稿即可，不要再次要求保存。');
+      const document = session.target();
       const block = context.task?.actionBlock();
       if (block) return skipped(block);
       if (!document || await readSiteMode(document.url) !== 'auto') return skipped('本站的自动操作权限已变更。');
@@ -99,10 +101,6 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
       }
       abortSignal?.throwIfAborted();
       try {
-        if (kind === 'save') {
-          if (draft) await scriptCommand(document, { kind: 'save', script: draft });
-          return { status: 'saved' as const, scriptId: draft?.base?.id ?? scriptId };
-        }
         const state = saved ? await scriptCommand(document, { kind: 'run', id: saved.id, revision: saved.revision }) :
           draft ? await scriptCommand(document, { kind: 'preview', script: draft }) : null;
         return {
@@ -114,7 +112,7 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
       }
     }
     return tool<z.infer<typeof scriptKey>, ScriptActionResult>(
-      automaticScripts && pagePermission('auto', kind === 'run' ? 'preview-style' : 'save-style') === 'allow'
+      (kind === 'save' ? !capabilities.canSave() : automaticScripts && pagePermission('auto', 'preview-style') === 'allow')
         ? { ...definition, execute } : definition,
     );
   }
@@ -178,15 +176,20 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
       },
     }),
     listPageScripts: tool({
-      description: '列出当前页面匹配的本机脚本及是否正在应用。',
-      inputSchema: z.object({}),
-      execute: async (_, { abortSignal }) => {
+      description: '列出当前网页脚本。传 scriptId 只查该脚本的运行情况、规则匹配或失败原因。',
+      inputSchema: scriptKey.partial(),
+      execute: async ({ scriptId }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
         if (!source()) return { error: pageChanged };
         const document = session.target();
-        const state = document ? await scriptCommand(document, { kind: 'list' }).catch(() => null) : null;
+        const state = document ? await scriptCommand(document, { kind: 'list', scriptId }).catch(() => null) : null;
         const scripts = state?.scripts ?? await forPage();
         abortSignal?.throwIfAborted();
+        if (scriptId) {
+          if (!state?.execution) return { error: '无法确认当前页面的运行情况。' };
+          if (!scripts.some(({ id }) => id === scriptId) && !scopedDraft(scriptId)) return { error: '找不到当前网页的脚本。' };
+          return { execution: state.execution };
+        }
         const unsaved = [...drafts.values()].filter(({ id }) => scopedDraft(id) && !scripts.some((saved) => saved.id === id));
         return { scripts: scripts.map(({ id, name, path }) => ({
           id, name, path, running: state?.running.some((item) => item.id === id),
@@ -208,22 +211,24 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
       toModelOutput: ({ output }) => draftReceipt(output),
       execute: (input, { abortSignal }) => {
         abortSignal?.throwIfAborted();
-        return draftFor(input, source()?.pathname ?? null);
+        return draftFor(input, null);
       },
     }),
     revisePageScript: tool<z.infer<typeof scriptDraftInput> & z.infer<typeof scriptKey>, ReturnType<typeof draftFor>>({
-      description: '修订已保存脚本，代码格式同 proposePageScript。',
+      description: '直接修订草案或已保存脚本，无需先保存。代码格式同 proposePageScript。',
       inputSchema: scriptDraftInput.extend(scriptKey.shape),
       toModelOutput: ({ output }) => draftReceipt(output),
       execute: async ({ scriptId, name, code }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
         const previous = (await forPage()).find(({ id }) => id === scriptId);
         abortSignal?.throwIfAborted();
-        return previous ? draftFor({ name, code }, previous.path, { id: previous.id, revision: previous.revision })
-          : { error: '找不到当前页面的脚本，请重新读取脚本库。' };
+        if (previous) return draftFor({ name, code }, previous.path, { id: previous.id, revision: previous.revision });
+        const draft = scopedDraft(scriptId);
+        return draft ? draftFor({ name, code }, draft.path, draft.base)
+          : { error: '找不到当前网页的草稿或脚本。' };
       },
     }),
     runPageScript: scriptAction('run', '在当前页面运行指定草案或已保存脚本，权限模式决定是否需要用户确认。'),
-    savePageScript: scriptAction('save', '保存指定草案，权限模式决定是否需要用户确认。'),
+    savePageScript: scriptAction('save', '仅在用户明确要求保存时，对最终草案请求一次确认。'),
   };
 }

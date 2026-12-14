@@ -29,6 +29,7 @@ const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-ag
 const { modelWindow, compactContext } = await server.ssrLoadModule('/extension/workspace/context-budget.ts');
 const { querySnapshot } = await server.ssrLoadModule('/extension/web-agent/page-query.ts');
 const { composerKeys, rememberChoice, readChoice } = await server.ssrLoadModule('/extension/workspace/composer-preferences.ts');
+const { scriptOutcome } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
@@ -436,7 +437,7 @@ test('drafts work before observation and page reads stay pinned without a per-to
   for (let i = 0; i < 7; i++) assert.deepEqual(await tools.inspectPage.execute({ query: '.sponsored' }, invocation), dom);
   assert.deepEqual(calls.at(-1).target, { tabId: 7, documentIds: ['current-page'] });
   assert.equal(draft.origin, 'https://example.com');
-  assert.equal(draft.path, '/article');
+  assert.equal(draft.path, null);
   assert.equal(draft.code, code);
   const receipt = await tools.proposePageScript.toModelOutput({ output: { draft } });
   assert.deepEqual(receipt.value, { draft: { name: draft.name, id: draft.id } });
@@ -489,6 +490,9 @@ test('script discovery and revision use the local scoped library without reading
   assert.equal(draft.path, null);
   assert.notEqual(draft.id, script.id);
   assert.equal((await tools.readPageScript.execute({ scriptId: draft.id }, call)).script.code, draft.code);
+  const revised = await tools.revisePageScript.execute({ scriptId: draft.id, name: '再次修改', code }, call);
+  assert.deepEqual(revised.draft.base, draft.base);
+  assert.notEqual(revised.draft.id, draft.id);
   const otherSite = createPageTools({ id: 1, url: 'https://other.example/', host: 'other.example' }, null, false,
     { drafts: new Map([[draft.id, draft]]) });
   assert.ok((await otherSite.readPageScript.execute({ scriptId: draft.id }, call)).error);
@@ -665,6 +669,48 @@ test('site policy permits only low risk automation, rechecks mode and enforces p
   session.checkClick = async () => 'confirm';
   assert.equal((await tools.submitPageForm.execute(input, options)).status, 'needs-user');
   assert.deepEqual(sent, ['auto']);
+});
+
+test('script persistence is opt-in for the current question and closes after a decision', async () => {
+  const actions = (cap) => cap.active('auto', false, false);
+  for (const text of ['帮我调整主题', '先写脚本不保存', '怎么保存这个脚本？', '不要再询问保存', '尝试运行脚本',
+    '把表单保存', '点击 保存', 'click Save', 'save the article', 'look at the script, do not save it', 'don’t save the script']) {
+    const capabilities = createPageCapabilities(text, true);
+    assert(!actions(capabilities).includes('savePageScript'));
+    assert(actions(capabilities).includes('runPageScript'));
+    const tools = createPageTools(null, null, false, { capabilities }, true);
+    const skipped = await tools.savePageScript.execute({ scriptId: crypto.randomUUID() }, {});
+    assert.equal(skipped.status, 'skipped');
+  }
+  for (const text of ['把这个脚本保存', '请保存脚本', 'Please save the script', 'preview and save it'])
+    assert(actions(createPageCapabilities(text)).includes('savePageScript'));
+  const cap = createPageCapabilities('自动应用主题并保存');
+  assert(actions(cap).includes('savePageScript'));
+  assert(!cap.active('read', false, false).includes('savePageScript'));
+  assert.equal(createPageTools(null, null, false, { capabilities: cap }, true).savePageScript.execute, undefined);
+  cap.closeSave();
+  cap.observe('styles');
+  assert(!actions(cap).includes('savePageScript'));
+  assert(!actions(createPageCapabilities('生成并保存脚本', true, false, '继续')).includes('savePageScript'));
+});
+
+test('an unsaved draft can be revised without creating a saved base or granting access to another site', async (t) => {
+  const original = globalThis.chrome;
+  globalThis.chrome = { storage: { local: { get: async () => ({}) } } };
+  t.after(() => { if (original === undefined) delete globalThis.chrome; else globalThis.chrome = original; });
+  const drafts = new Map();
+  const source = { id: 1, url: 'https://example.org/text', host: 'example.org' };
+  const tools = createPageTools(source, null, false, { drafts });
+  const { draft } = await tools.proposePageScript.execute({ name: '第一次', code }, {});
+  const edit = await tools.revisePageScript.execute({ scriptId: draft.id, name: '第二次', code }, {});
+  assert.equal(edit.draft.base, undefined);
+  assert.equal(edit.draft.path, null);
+  assert.notEqual(edit.draft.id, draft.id);
+  const part = { type: 'tool-revisePageScript', state: 'output-available', toolCallId: 'edit', output: edit };
+  assert.equal(scriptOutcome({ role: 'assistant', parts: [part] }), 'delivered');
+  assert.equal(scriptOutcome({ role: 'assistant', parts: [{ ...part, type: 'tool-savePageScript', output: { status: 'skipped' } }] }), 'declined');
+  const other = createPageTools({ ...source, url: 'https://other.org/text' }, null, false, { drafts });
+  assert((await other.revisePageScript.execute({ scriptId: draft.id, name: '第三次', code }, {})).error);
 });
 
 test('compact requests start exactly at 90%, retaining the current tool exchange and the user-visible history', () => {

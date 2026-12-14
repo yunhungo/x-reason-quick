@@ -29,11 +29,21 @@ export const optionalTools = z.enum(['actions', 'forms', 'tabs', 'scripts', 'scr
 type OptionalTools = z.infer<typeof optionalTools>;
 
 // Objective hints only pre-load groups. A model can request a missing group in the same call as its next observation.
-export function createPageCapabilities(objective: string, scriptReference = false, files = false) {
+export function requestsScriptSave(text: string) {
+  if (/不.{0,6}保存|[别勿未].{0,4}保存|无需.{0,5}保存|取消保存|保存.{0,4}(?:不了|失败|吗|么|？|\?)|为什么|为啥|怎么|如何|询问|\b(?:don['’]t|never|not|without|why|how)\b/i.test(text)) return false;
+  // A page's Save control is an action target, not a request to persist generated code.
+  const request = text.trim();
+  if (/(?:点击|按下|点选|选择)\s*保存|(?:click|press|select)\s+(?:on\s+)?(?:the\s+)?save\b/i.test(request)) return false;
+  return /(?:^|[，。！、\s]|请|帮我|并|顺便|记得|然后|再|直接|给我|需要|要|后)保存(?:$|[\s，。！、]|一下|起来|到|为|这个|该|脚本|它)|(?:把|将)[^。！？\n]{0,36}(?:脚本|主题|样式|草稿|它)[^。！？\n]{0,8}保存/i.test(request) ||
+    /(?:^|[,.!]\s*|\b(?:please|and|then|also)\s+)save(?:[.!]|$|\s+(?:(?:this|the|that|my)\s+)?(?:script|theme|draft|it)\b)/i.test(request);
+}
+
+export function createPageCapabilities(objective: string, scriptReference = false, files = false, userText = objective) {
+  let saveRequested = requestsScriptSave(userText);
   const selected = new Set<OptionalTools>();
   if (/点击|展开|收起|打开|切换|按钮|对话框|\b(click|expand|open|select|press)\b/i.test(objective)) selected.add('actions');
   if (/截(?!止)|快照|视觉|画布|\b(screenshot|canvas|visual|screen ?capture)\b/i.test(objective)) selected.add('screenshot');
-  if (scriptReference || /脚本|主题|样式|配色|夜间|深色|暗[色黑]|字体|字号|广告|\b(css|scripts?|theme|dark mode|styling)\b/i.test(objective)) selected.add('scripts');
+  if (saveRequested || scriptReference || /脚本|主题|样式|配色|夜间|深色|暗[色黑]|字体|字号|广告|\b(css|scripts?|theme|dark mode|styling)\b/i.test(objective)) selected.add('scripts');
   if (/表单|填[入写]|输入|字段|提交|勾选|下拉|昵称|\b(form|fill|enter|submit|type|input|checkbox)\b/i.test(objective)) selected.add('forms');
   if (/标签|新窗口|多页|后台打开|\btabs?\b|new window/i.test(objective)) selected.add('tabs');
 
@@ -60,10 +70,10 @@ export function createPageCapabilities(objective: string, scriptReference = fals
     if (files) tools.push(...groups.files);
     if (selected.has('tabs')) tools.push(...groups.tabs);
     if (precision && interactive) tools.push(...groups.dialogs);
-    if (selected.has('scripts')) tools.push(...groups.scripts);
+    if (selected.has('scripts')) tools.push(...groups.scripts.filter((name) => name !== 'savePageScript' || saveRequested));
     return canChangePage(mode) && !suspended ? tools : tools.filter((name) => readOnly.has(name));
   }
-  return { active, observe, showDrafts };
+  return { active, observe, showDrafts, canSave: () => saveRequested, closeSave: () => { saveRequested = false; } };
 }
 
 export const webAgentInstructions = [

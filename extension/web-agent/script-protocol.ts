@@ -9,7 +9,7 @@ import { pageURL, savedScriptSchema, scriptDraftSchema } from './script-contract
 export const scriptMessageType = 'dsquick-web-script';
 const id = z.uuid();
 const scriptCommand = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('list') }),
+  z.object({ kind: z.literal('list'), scriptId: id.optional() }),
   z.object({ kind: z.literal('save'), script: scriptDraftSchema }),
   z.object({ kind: z.literal('preview'), script: scriptDraftSchema }),
   z.object({ kind: z.literal('run'), id, revision: z.number().int().nonnegative().optional() }),
@@ -34,8 +34,15 @@ export const scriptEffectReportSchema = z.object({
   examples: z.array(z.object({ selector: z.string(), property: z.string(), before: z.string(), after: z.string() })).max(6),
 });
 export type ScriptEffectReport = z.infer<typeof scriptEffectReportSchema>;
+const executionSchema = z.object({
+  status: z.enum(['running', 'paused', 'inactive', 'failed']),
+  time: z.number().optional(), auto: z.boolean().optional(), error: z.string().optional(),
+  rules: z.number().optional(), matched: z.number().optional(),
+});
+export type ScriptExecution = z.infer<typeof executionSchema>;
 export const scriptStateSchema = z.object({
   scripts: z.array(savedScriptSchema),
+  execution: executionSchema.optional(),
   running: z.array(savedScriptSchema.pick({ id: true, name: true }).extend({ report: scriptEffectReportSchema.optional() })),
 });
 export const scriptReplySchema = z.discriminatedUnion('ok', [

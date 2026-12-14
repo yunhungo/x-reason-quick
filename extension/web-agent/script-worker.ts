@@ -10,7 +10,7 @@ import { parsePageScript } from './script-parser';
 import { injectionTarget, pageChanged } from './page-target';
 import type { PageTarget } from './page-target';
 import { updatePageEffects } from './page-effects';
-import type { PageEffect } from './page-effects';
+import type { CompiledScript, PageEffect } from './page-effects';
 import { scriptMessageSchema, scriptMessageType } from './script-protocol';
 import type { ScriptCommand, ScriptReply, ScriptState } from './script-protocol';
 
@@ -21,17 +21,21 @@ function serialize<T>(operation: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function compiled({ id, name, code, origin, path, base }: ScriptDraft) {
-  return { id, name, code, origin, path, rules: parsePageScript(code), ...(base && base.id !== id && { replaces: base.id }) };
+function compiled({ id, name, code, origin, path, base }: ScriptDraft): CompiledScript {
+  return { id, name, code, origin, scope: path === null ? 'site' : { path }, rules: parsePageScript(code), ...(base && base.id !== id && { replaces: base.id }) };
 }
 
-async function inject(target: chrome.scripting.InjectionTarget, url: string, effect: PageEffect) {
+async function effects(target: chrome.scripting.InjectionTarget, url: string, effect: PageEffect) {
   const [frame] = await chrome.scripting.executeScript({
     target, world: 'ISOLATED', func: updatePageEffects, args: [url, effect],
   }).catch(() => []);
   if (!frame?.result) throw new Error(pageChanged);
   if ('error' in frame.result) throw new Error(frame.result.error);
-  return frame.result.running;
+  return frame.result;
+}
+
+async function inject(target: chrome.scripting.InjectionTarget, url: string, effect: PageEffect) {
+  return (await effects(target, url, effect)).running;
 }
 
 function autoEffects(scripts: SavedScript[], url: URL): PageEffect {
@@ -60,7 +64,9 @@ async function manage(target: PageTarget, command: ScriptCommand): Promise<Scrip
   const url = pageURL(target.url);
   if (!url) throw new Error(pageChanged);
   const injection = injectionTarget(target);
-  let running = await inject(injection, target.url, { kind: 'status' });
+  const initial = await effects(injection, target.url, { kind: 'status',
+    ...(command.kind === 'list' && command.scriptId && { scriptId: command.scriptId }) });
+  let running = initial.running;
   let scripts = await readScriptLibrary();
   const existing = 'id' in command ? scripts.find((script) => script.id === command.id && matchesPage(script, url)) : undefined;
   if (command.kind === 'save' || command.kind === 'preview') {
@@ -72,9 +78,11 @@ async function manage(target: PageTarget, command: ScriptCommand): Promise<Scrip
     if (command.kind === 'preview') {
       running = await inject(injection, target.url, { kind: 'run', script: compiled(script) });
     } else {
-      await inject(injection, target.url, { kind: 'validate', script: compiled(script) });
+      // New scripts belong to this origin. Preserve the scope of older scripts when editing.
+      edit.path = previous ? previous.path : null;
+      await inject(injection, target.url, { kind: 'validate', script: compiled(edit) });
       if (!previous && scripts.length >= scriptLimit) throw new Error('脚本库已满，请删除一个脚本。');
-      const changed = previous && (previous.name !== script.name || previous.path !== script.path || previous.code !== script.code);
+      const changed = previous && (previous.name !== script.name || previous.path !== edit.path || previous.code !== script.code);
       if (!base && changed) throw new Error('脚本库已有更新版本，请从列表编辑。');
       const saved: SavedScript = { ...edit, id: previous?.id ?? edit.id, autoRun: previous?.autoRun ?? false,
         revision: (previous?.revision ?? 0) + Number(Boolean(changed)) };
@@ -101,7 +109,7 @@ async function manage(target: PageTarget, command: ScriptCommand): Promise<Scrip
     await syncOpenTabs(target, url, scripts, { kind: 'remove', id: existing.id });
     running = await inject(injection, target.url, { kind: 'status' });
   }
-  return { scripts: scripts.filter((script) => matchesPage(script, url)), running };
+  return { scripts: scripts.filter((script) => matchesPage(script, url)), running, execution: initial.execution };
 }
 
 function errorReply(error: unknown): ScriptReply {
