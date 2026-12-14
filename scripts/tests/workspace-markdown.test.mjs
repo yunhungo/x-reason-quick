@@ -250,6 +250,64 @@ test('backslash-delimited math renders inline and on its own line without splitt
   assert.match(singleLine, /class="katex-display"/);
 });
 
+test('embedded workspaces can navigate to the isolated Mermaid renderer without exposing its modules', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const manifest = JSON.parse(await readFile(new URL('../../extension/manifest.json', import.meta.url), 'utf8'));
+  const entries = manifest.web_accessible_resources.filter(({ resources }) => resources.includes('workspace.html'));
+  assert.ok(entries.length);
+  for (const { resources } of entries) {
+    assert.ok(resources.includes('workspace-diagram.html'));
+    assert.ok(!resources.some((path) => path.startsWith('workspace-assets/')));
+  }
+  assert.ok(manifest.sandbox.pages.includes('workspace-diagram.html'));
+  assert.doesNotMatch(manifest.content_security_policy.sandbox, /allow-same-origin/);
+});
+
+test('a blocked iframe never receives diagram source and a fresh sandbox can recover', async (t) => {
+  const { renderSandboxedMermaid } = await server.ssrLoadModule(base + 'render-mermaid-sandbox.ts');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const frames = [];
+  const requests = [];
+  const host = new EventTarget();
+  const original = { window: globalThis.window, document: globalThis.document };
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete globalThis[key];
+      else globalThis[key] = value;
+    }
+  });
+  globalThis.window = host;
+  globalThis.document = {
+    createElement: () => Object.assign(new EventTarget(), {
+      contentWindow: { postMessage(data, _origin, [port]) {
+        requests.push(data.code);
+        port.postMessage('<svg viewBox="0 0 140 90"></svg>');
+        port.close();
+      } },
+      setAttribute() {},
+      remove() { this.isConnected = false; },
+    }),
+    body: { append(frame) { frame.isConnected = true; frames.push(frame); } },
+  };
+  const render = () => renderSandboxedMermaid('sequenceDiagram', true, new AbortController().signal);
+  const notify = (source, origin) => host.dispatchEvent(Object.assign(new Event('message'), {
+    data: 'dsquick-diagram-ready', source, origin,
+  }));
+  const blocked = render();
+  frames[0].dispatchEvent(new Event('load'));
+  notify({}, 'null');
+  notify(frames[0].contentWindow, 'https://example.org');
+  await Promise.resolve();
+  assert.deepEqual(requests, []);
+  t.mock.timers.tick(3000);
+  await assert.rejects(blocked, /did not load/);
+  assert.equal(frames[0].isConnected, false);
+  const retry = render();
+  notify(frames[1].contentWindow, 'null');
+  assert.match(await retry, /^<svg/);
+  assert.deepEqual(requests, ['sequenceDiagram']);
+});
+
 test('Mermaid waits for its closing fence and ordinary code keeps its code view', () => {
   const text = '```mermaid\nflowchart LR\n  A --> B\n';
   const render = (value) => renderToStaticMarkup(createElement(MarkdownContent, { text: value, streaming: true }));

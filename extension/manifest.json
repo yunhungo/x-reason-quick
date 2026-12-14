@@ -82,6 +82,7 @@
         "panel.js",
         "panel.css",
         "workspace.html",
+        "workspace-diagram.html",
         "workspace-service.js",
         "api-keys.js",
         "model-catalog.js",

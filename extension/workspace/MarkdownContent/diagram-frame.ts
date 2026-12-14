@@ -19,3 +19,6 @@ window.addEventListener('message', (event: MessageEvent<unknown>) => {
   void renderMermaidSvg(data.code, data.dark).then((svg) => port.postMessage(svg), () => port.postMessage(null))
     .finally(() => port.close());
 });
+
+// Signal only the embedding extension, after the render listener is installed.
+if (window.parent !== window) window.parent.postMessage('dsquick-diagram-ready', location.origin);

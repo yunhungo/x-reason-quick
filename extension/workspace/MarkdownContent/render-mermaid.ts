@@ -9,7 +9,8 @@ export async function renderMermaid(code: string, dark: boolean, signal: AbortSi
   const svg = import.meta.env.DSQUICK_EXTENSION
     ? await renderSandboxedMermaid(code, dark, signal)
     : await (await import('./mermaid-svg')).renderMermaidSvg(code, dark, signal);
-  if (!svg || signal.aborted) return;
+  if (signal.aborted) return;
+  if (!svg) throw new Error('Diagram renderer returned no SVG');
   const viewBox = /^<svg\b[^>]*\bviewBox="([^"]+)"/i.exec(svg)?.[1];
   const [, , width, height] = viewBox?.trim().split(/[\s,]+/).map(Number) ?? [];
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) throw new Error('Invalid diagram size');
