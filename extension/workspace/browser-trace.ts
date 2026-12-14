@@ -8,8 +8,9 @@ import { pageToolNames } from '@/extension/web-agent/page-capabilities';
 import { codeLimit } from '@/extension/web-agent/script-contract';
 import type { WorkspaceMessage } from './agent';
 
-const requestLimit = 8000;
-const responseLimit = 16000;
+const stepLimit = 32;
+// Pool the previous per-step history allowance. A single long read should not lose its tail.
+const storedResponseBudget = stepLimit * 16_000;
 const screenshotPrefix = 'data:image/jpeg;base64,';
 const internalIds = new Set(['id', 'ref', 'scope', 'scriptId', 'toolCallId']);
 const idProperty = /(?<!\\)"(?:id|ref|scope|scriptId|toolCallId)"\s*:/;
@@ -21,15 +22,15 @@ export const browserTraceSchema = z.array(z.object({
   draftId: z.uuid().optional().catch(undefined),
   verified: z.literal(true).optional().catch(undefined),
   plan: z.array(z.string().max(80)).max(6).optional().catch(undefined),
-  parameters: z.string().max(requestLimit).optional(),
-  response: z.string().max(responseLimit).optional(),
+  parameters: z.string().optional(),
+  response: z.string().optional(),
   responseTruncated: z.literal(true).optional(),
   code: z.string().max(codeLimit).optional(),
   screenshot: z.string().startsWith(screenshotPrefix).max(8_000_000).optional().catch(undefined),
   showInReply: z.literal(true).optional().catch(undefined),
   // Keep the receipt from earlier versions of the transcript.
   result: z.string().max(420).optional(),
-})).max(32);
+})).max(stepLimit);
 export type BrowserTrace = z.infer<typeof browserTraceSchema>;
 export const browserTracePart = 'dsquick-browser-steps';
 
@@ -81,15 +82,36 @@ export function browserStepTarget({ tool, parameters }: BrowserTrace[number]) {
   return typeof target === 'string' ? target.trim() : undefined;
 }
 
+function formatPayload(data: unknown) {
+  const visible = JSON.stringify(data, (key, value: unknown) => internalIds.has(key) ? undefined : value, 2);
+  return visible === '{}' ? undefined : visible;
+}
+
 export function browserPayloadForDisplay(payload?: string) {
   if (!payload || payload === '{}') return;
-  if (!idProperty.test(payload)) return payload;
   try {
-    const visible = JSON.stringify(JSON.parse(payload), (key, value: unknown) => internalIds.has(key) ? undefined : value, 2);
-    return visible === '{}' ? undefined : visible;
+    return formatPayload(JSON.parse(payload));
   } catch {
     // Older bounded previews may end mid-object.
     return payload.split('\n').filter((line) => !idProperty.test(line)).join('\n').trim() || undefined;
+  }
+}
+
+export function browserReadDetails(step: BrowserTrace[number]) {
+  if (step.tool !== 'inspectPage' || step.code || !step.response) return;
+  try {
+    const input = shape(JSON.parse(step.parameters || '{}'));
+    if (input.query || input.selector || input.include) return;
+    const output = shape(JSON.parse(step.response));
+    if ((output.view ?? input.view) !== 'read' || !Array.isArray(output.elements)) return;
+    const { excerpt, ...page } = output;
+    const body = typeof excerpt === 'string' ? excerpt : '';
+    const summary = ['正文概览', `${output.elements.length} 个标题`, `${body.length.toLocaleString('zh-CN')} 字符`];
+    if (output.truncated) summary.push('仅读取部分内容');
+    return { summary: summary.join(' · '), body, page: formatPayload(page) };
+  } catch {
+    // Old history can contain an incomplete JSON fragment.
+    return;
   }
 }
 
@@ -127,19 +149,20 @@ function parameters(source: Record<string, unknown>) {
   if (source.expect && typeof source.expect === 'object') {
     safe.expect = source.expect;
   }
-  return preview(safe, requestLimit).text;
+  return serializePayload(safe);
 }
 
-function preview(value: unknown, limit: number) {
-  const json = JSON.stringify(value, (key, item: unknown) => {
-    if (key === 'image' || key === 'code' || internalIds.has(key)) return undefined;
+function serializePayload(value: unknown) {
+  // Keep compact JSON locally and indent only when the user opens a result.
+  return JSON.stringify(value, function (key, item: unknown) {
+    // Screenshot bytes belong to the live step. A query result can have its own image field.
+    if ((key === 'image' && this === value) || key === 'code' || internalIds.has(key)) return undefined;
     return typeof item === 'string' ? redact(item) : item;
-  }, 2);
-  return { text: json && (json.length > limit ? json.slice(0, limit - 2) + '\n…' : json), truncated: Boolean(json && json.length > limit) };
+  });
 }
 
 export function browserTrace(parts: WorkspaceMessage['parts'], positions: readonly number[], live: boolean): BrowserTrace {
-  return parts.flatMap((part, index): BrowserTrace => {
+  const steps = parts.flatMap((part, index): BrowserTrace => {
     if (!isBrowserToolPart(part)) return [];
     const settled = part.state.startsWith('output-');
     if (!live && !settled) return [];
@@ -158,17 +181,29 @@ export function browserTrace(parts: WorkspaceMessage['parts'], positions: readon
       output.code ?? draft.code ?? shape(output.script).code ?? input.code;
     const screenshot = live && tool === 'capturePageScreenshot' && typeof output.image === 'string' &&
       output.image.startsWith(screenshotPrefix) ? output.image : undefined;
-    const response = preview(rawOutput, responseLimit);
     return [{
       id: part.toolCallId.slice(0, 160), tool, state, position: positions[index],
       draftId: typeof draft.id === 'string' ? draft.id : undefined,
       verified: output.status === 'verified' || output.goalMet === true ? true : undefined,
       plan: tool === 'planPageTask' ? z.array(z.string().max(80)).max(6).safeParse(output.steps).data : undefined,
       parameters: parameters(tool === 'readPageScript' ? { name: shape(output.script).name } : input),
-      response: response.text, responseTruncated: response.truncated ? true : undefined,
+      response: serializePayload(rawOutput),
       code: typeof code === 'string' && code.length <= codeLimit ? code : undefined,
       result: typeof result === 'string' ? redact(result).slice(0, 420) : undefined,
       screenshot, showInReply: screenshot && input.showInReply === true ? true : undefined,
     }];
-  }).slice(-32);
+  }).slice(-stepLimit);
+  if (!live) {
+    let remaining = storedResponseBudget;
+    for (let index = steps.length - 1; index >= 0; index--) {
+      const step = steps[index];
+      if (!step.response) continue;
+      if (step.response.length <= remaining) remaining -= step.response.length;
+      else {
+        step.response = undefined;
+        step.responseTruncated = true;
+      }
+    }
+  }
+  return steps;
 }

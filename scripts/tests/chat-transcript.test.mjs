@@ -19,7 +19,8 @@ after(() => server.close());
 const { createTranscript, outgoingParts, retryQuestionMessages, toThreadMessage, transcript } =
   await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
 const { contextMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
-const { browserPayloadForDisplay, browserStepTarget } = await server.ssrLoadModule('/extension/workspace/browser-trace.ts');
+const { browserPayloadForDisplay, browserReadDetails, browserStepTarget } =
+  await server.ssrLoadModule('/extension/workspace/browser-trace.ts');
 const { historyPrefix, loadHistory, parseHistory, saveHistory } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const { createSearchActivity, searchActivityUpdate, searchStepsSchema } =
   await server.ssrLoadModule('/extension/workspace/search-activity.ts');
@@ -165,6 +166,40 @@ test('collapsed browser steps identify targets without exposing input values or 
     assert.equal(click.verified, undefined);
     assert.equal(browserStepTarget({ ...click, parameters: '{"name":"cut off…' }), undefined);
   }
+});
+
+test('expanded page reads keep the last line past the old preview limit, including after reopening', () => {
+  const excerpt = '正文段落\n'.repeat(5300) + '最后一行';
+  const output = { view: 'read', elements: [{ tag: 'h1', name: '标题', ref: 'private-id' }], excerpt, truncated: true };
+  const reply = { id: 'a', role: 'assistant', parts: [{ type: 'tool-inspectPage', toolCallId: 'read',
+    state: 'output-available', input: { view: 'read', query: '' }, output }] };
+  for (const message of [createTranscript()([reply])[0], stored([reply])[0]]) {
+    const [step] = message.metadata.browserSteps;
+    assert.equal(step.responseTruncated, undefined);
+    assert.doesNotMatch(step.response, /private-id/);
+    const details = browserReadDetails(step);
+    assert.equal(details.body, excerpt);
+    assert.match(details.summary, /正文概览.*1 个标题.*26,504 字符.*部分内容/);
+    assert.doesNotMatch(details.page, /正文段落/);
+    assert.equal(browserReadDetails({ ...step, parameters: '{"selector":"h1"}' }), undefined);
+  }
+});
+
+test('a query can project image metadata without losing a field named image', () => {
+  const output = { result: { image: { alt: '配图', src: 'https://example.com/picture.jpg' } } };
+  const [reply] = stored([{ id: 'a', role: 'assistant', parts: [{ type: 'tool-inspectPage', toolCallId: 'picture',
+    state: 'output-available', input: { script: 'return {image:page.select("img")[0]}' }, output }] }]);
+  assert.deepEqual(JSON.parse(reply.metadata.browserSteps[0].response), output);
+});
+
+test('large tool output keeps valid JSON and is independent from model evidence limits', () => {
+  const output = { rows: Array.from({ length: 700 }, (_, i) => ({ name: 'item-' + i, score: i, ref: 'private-id' })) };
+  const reply = { id: 'a', role: 'assistant', parts: [{ type: 'tool-inspectPage', toolCallId: 'list',
+    state: 'output-available', input: { selector: 'a' }, output }] };
+  const [saved] = stored([reply]);
+  const json = browserPayloadForDisplay(saved.metadata.browserSteps[0].response);
+  assert.deepEqual(JSON.parse(json).rows.at(-1), { name: 'item-699', score: 699 });
+  assert.doesNotMatch(json, /private-id/);
 });
 
 test('older browser steps without a structured return remain readable', () => {

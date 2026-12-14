@@ -123,6 +123,7 @@ summary.browser-trace-line {
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
 
+  grid-template-columns: minmax(0, 1fr);
   section { min-inline-size: 0; }
   header {
     display: flex;
@@ -136,7 +137,7 @@ summary.browser-trace-line {
   .page-screenshot { margin: 0; }
   .markdown-code { margin: 0; background: transparent; border: 0; border-radius: 0; }
   .markdown-code-header { padding: 0; border: 0; }
-  section > pre { max-block-size: min(18rem, 38dvh); }
+  [data-section='overview'] pre { font-family: var(--font-ui); }
   pre {
     min-inline-size: 0;
     margin: 0;

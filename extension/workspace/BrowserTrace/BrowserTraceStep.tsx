@@ -4,10 +4,10 @@
  * @author yunhungo
  */
 import { useAuiState } from '@assistant-ui/react';
-import { useState } from 'react';
-import { browserPayloadForDisplay, browserStepTarget, browserToolTitle } from '@/extension/workspace/browser-trace';
+import { useMemo, useState } from 'react';
+import { browserPayloadForDisplay, browserReadDetails, browserStepTarget, browserToolTitle } from '@/extension/workspace/browser-trace';
 import type { BrowserTrace as Trace } from '@/extension/workspace/browser-trace';
-import { HighlightedCode } from '@/extension/workspace/MarkdownContent/HighlightedCode';
+import { CodePreview } from '@/extension/workspace/MarkdownContent/CodePreview';
 import { CodeBlock } from '@/extension/workspace/MarkdownContent/CodeBlock';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 
@@ -42,13 +42,18 @@ export function BrowserTraceStep({ item }: { item: Trace[number] }) {
   const target = browserStepTarget(item);
   const note = (state === 'failure' || state === 'partial' || state === 'needs-user') && item.result;
   const [requestLabel, resultLabel] = stepDetails[item.tool] ?? ['请求', '结果'];
-  const readingScript = item.tool === 'readPageScript' && item.code;
-  const parameters = !readingScript && expanded && browserPayloadForDisplay(item.parameters);
-  const response = !readingScript && expanded && browserPayloadForDisplay(item.response);
+  const { overview, parameters, response } = useMemo(() => {
+    if (!expanded || item.tool === 'readPageScript' && item.code) return {};
+    const overview = browserReadDetails(item);
+    return overview ? { overview, response: overview.page } : {
+      parameters: browserPayloadForDisplay(item.parameters),
+      response: browserPayloadForDisplay(item.response),
+    };
+  }, [expanded, item]);
   const title = item.tool === 'listPageScripts' && item.response?.includes('"execution"') ? '查看运行情况' :
     item.tool === 'inspectPage' && item.code ? '查询网页' : browserToolTitle(item.tool);
   const status = item.verified ? '已验证' : item.plan ? '已制定' : states[state];
-  const hasDetail = Boolean(item.code || item.result || item.plan || item.response && item.response !== '{}' ||
+  const hasDetail = Boolean(item.code || item.result || item.plan || item.responseTruncated || item.response && item.response !== '{}' ||
     item.parameters && item.parameters !== '{}' || item.screenshot && !item.showInReply);
   const summary = <>
     <i aria-hidden='true'>{state === 'success' && <WorkspaceIcon name='check' />}</i>
@@ -64,14 +69,18 @@ export function BrowserTraceStep({ item }: { item: Trace[number] }) {
         {item.screenshot && !item.showInReply && <figure className='page-screenshot'>
           <img src={item.screenshot} alt='网页截图' />
         </figure>}
+        {overview && <section aria-label='正文概览' data-section='overview'>
+          <header>{overview.summary}</header>
+          {overview.body && <CodePreview language='' code={overview.body} />}
+        </section>}
         {parameters && <section aria-label={requestLabel} data-section='request'>
           <header>{requestLabel}</header>
-          <pre tabIndex={0}><HighlightedCode language='json' code={parameters} /></pre>
+          <CodePreview language='json' code={parameters} />
         </section>}
         {item.code && <CodeBlock script code={item.code} language='javascript' settled={state !== 'running'} />}
-        {(response || item.result) && <section aria-label={resultLabel} data-section='result'>
-          <header>{resultLabel}{item.responseTruncated && <small>部分内容</small>}</header>
-          {response ? <pre tabIndex={0}><HighlightedCode language='json' code={response} /></pre> : <p>{item.result}</p>}
+        {(response || item.result || item.responseTruncated) && <section aria-label={resultLabel} data-section='result'>
+          <header>{resultLabel}{item.responseTruncated && <small>历史未保留完整输出</small>}</header>
+          {response ? <CodePreview language='json' code={response} /> : item.result && <p>{item.result}</p>}
         </section>}
       </div>}
     </details> : <div className='browser-trace-line' role='status'>{summary}</div>}

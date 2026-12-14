@@ -91,10 +91,11 @@
   .hljs-strong { font-weight: 700; }
 }
 
-.markdown-code .script-source {
+.script-source {
   position: relative;
   min-inline-size: 0;
-  > div > pre {
+  > div { min-inline-size: 0; }
+  &[data-wrap] > div > pre {
     max-block-size: none;
     overflow: visible;
     white-space: pre-wrap;
