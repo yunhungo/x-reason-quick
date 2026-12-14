@@ -15,12 +15,11 @@ export const MessageReasoning = memo(function MessageReasoning({ text, streaming
     const actual = event.currentTarget.open;
     if (actual !== open) setExpanded(actual);
   }}>
-    <summary>
+    <summary data-live={streaming || undefined}>
       <WorkspaceIcon name='thinking' />
-      <span>思考过程</span>
-      {streaming && <span className='reasoning-status' role='status'>思考中…</span>}
+      <span role={streaming ? 'status' : undefined}>{streaming ? '正在思考' : '思考过程'}</span>
       <WorkspaceIcon name='chevron-down' />
     </summary>
-    <div className='reasoning-body'><MarkdownContent text={text} streaming={streaming} /></div>
+    {open && <div className='reasoning-body'><MarkdownContent text={text} streaming={streaming} /></div>}
   </details>;
 });

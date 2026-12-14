@@ -6,8 +6,8 @@
 .message-search-activity {
   min-inline-size: 0;
   margin-block-end: 8px;
-  color: var(--muted);
-  font-size: 12px;
+  color: var(--ink-secondary);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
 
   &:has(+ :is(.message-search-activity, .message-reasoning)) { margin-block-end: 2px; }
@@ -15,12 +15,12 @@
   summary {
     display: flex;
     align-items: center;
-    gap: 6px;
-    inline-size: fit-content;
+    gap: var(--agent-sm);
+    inline-size: 100%;
     max-inline-size: 100%;
-    min-block-size: 28px;
-    margin-inline-start: -7px;
-    padding: 3px 7px;
+    min-block-size: 32px;
+    font-weight: 520;
+    padding: 3px 0;
     border: 0;
     border-radius: 9px;
     cursor: pointer;
@@ -29,11 +29,13 @@
     transition: color 140ms ease, background-color 140ms ease;
   }
   summary::-webkit-details-marker { display: none; }
-  summary:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
+  summary:is(:hover, :focus-visible) { color: var(--accent-text); }
   summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .workspace-icon { inline-size: 14px; block-size: 14px; }
-  summary .workspace-icon:last-child { margin-inline-start: 2px; transition: transform 140ms ease; }
+  summary > .workspace-icon:first-child { inline-size: 16px; block-size: 16px; }
+  .workspace-icon { inline-size: 13px; block-size: 13px; }
+  summary .workspace-icon:last-child { margin-inline-start: auto; color: var(--muted); transition: transform 140ms ease; }
   &[open] summary .workspace-icon:last-child { transform: rotate(180deg); }
+  &[data-live] summary { color: var(--accent-text); font-weight: 600; }
   &[data-live] summary > .workspace-icon:first-child {
     color: var(--accent-text);
     animation: search-activity-pulse 1.6s ease-in-out infinite alternate;
@@ -46,8 +48,9 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   margin-block: 3px 9px;
-  padding-inline: 10px 4px;
-  border-inline-start: 2px solid var(--line-strong);
+  padding-inline: 15px 4px;
+  margin-inline-start: var(--agent-sm);
+  border-inline-start: 1px solid var(--line-strong);
   color: var(--ink-secondary);
   user-select: text;
 }

@@ -77,7 +77,7 @@ export function browserStepTarget({ tool, parameters }: BrowserTrace[number]) {
   if (tool === 'fillPageFields' && Array.isArray(input.fields)) {
     return input.fields.map((field) => shape(field).name).filter((name) => typeof name === 'string').join('、');
   }
-  const target = tool === 'uploadPageFile' ? input.filename : tool === 'inspectPage' ? input.query : input.name;
+  const target = tool === 'uploadPageFile' ? input.filename : tool === 'inspectPage' ? input.query || input.selector : input.name;
   return typeof target === 'string' ? target.trim() : undefined;
 }
 
@@ -154,7 +154,8 @@ export function browserTrace(parts: WorkspaceMessage['parts'], positions: readon
           : ['partial', 'changed', 'unverified'].includes(String(output.status)) ? 'partial' : 'success';
     const result = output.detail ?? output.error;
     const draft = shape(output.draft);
-    const code = output.code ?? draft.code ?? shape(output.script).code ?? input.code;
+    const code = tool === 'inspectPage' && typeof input.script === 'string' ? redact(input.script) :
+      output.code ?? draft.code ?? shape(output.script).code ?? input.code;
     const screenshot = live && tool === 'capturePageScreenshot' && typeof output.image === 'string' &&
       output.image.startsWith(screenshotPrefix) ? output.image : undefined;
     const response = preview(rawOutput, responseLimit);
@@ -163,7 +164,7 @@ export function browserTrace(parts: WorkspaceMessage['parts'], positions: readon
       draftId: typeof draft.id === 'string' ? draft.id : undefined,
       verified: output.status === 'verified' || output.goalMet === true ? true : undefined,
       plan: tool === 'planPageTask' ? z.array(z.string().max(80)).max(6).safeParse(output.steps).data : undefined,
-      parameters: parameters(input),
+      parameters: parameters(tool === 'readPageScript' ? { name: shape(output.script).name } : input),
       response: response.text, responseTruncated: response.truncated ? true : undefined,
       code: typeof code === 'string' && code.length <= codeLimit ? code : undefined,
       result: typeof result === 'string' ? redact(result).slice(0, 420) : undefined,

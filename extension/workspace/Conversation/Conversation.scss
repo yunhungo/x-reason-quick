@@ -32,6 +32,9 @@
   user-select: none;
 }
 :root[data-embedded='true'] .conversation-bar { display: flex; pointer-events: none; }
+:root[data-floating='true'] .conversation-bar {
+  background: linear-gradient(to bottom, var(--canvas) 75%, transparent);
+}
 :root[data-embedded='true']:not([data-floating='true']) .conversation-bar { background: var(--canvas); pointer-events: auto; }
 :root[data-embedded='true'] .conversation-bar .history-open { pointer-events: auto; }
 .conversation-bar[data-script-controls] { display: flex; }
@@ -99,7 +102,6 @@
   > [data-role='assistant'] + [data-role='user'] { margin-block-start: var(--turn-space); }
 }
 .conversation-transcript:empty { display: none; }
-.conversation-transcript > [data-pending-only]:last-child { display: none; }
 .conversation-error .composer-prompt-body { color: var(--error); }
 .composer-shell { padding: 8px var(--reading-gutter) max(14px, env(safe-area-inset-bottom)); }
 :root[data-embedded='true'] {
@@ -111,7 +113,7 @@
   > [data-role='user']:has(+ [data-role='assistant'] .browser-trace) .message-meta { display: none; }
   > [data-role='assistant']:has(.browser-trace):not(:has(~ .conversation-message)) .message-meta { opacity: 1; }
   @media (hover: hover) and (pointer: fine) {
-    > [data-role='assistant']:has(.browser-trace):has(~ .conversation-message):not(:hover, :focus-within, [data-trace-open], :has([data-state='open'])) .message-meta:not(:has(> span)) {
+    > [data-role='assistant']:has(.browser-trace):has(~ .conversation-message):not(:hover, :focus-within, :has([data-state='open'])) .message-meta:not(:has(> span)) {
       opacity: 0;
     }
   }
@@ -131,6 +133,7 @@
 :root[data-floating='true'] .composer-shell { background: transparent; }
 :root[data-floating='true'] .composer-shell::before { display: none; }
 .scroll-latest { border-radius: 50%; background: var(--canvas); border-color: var(--line); box-shadow: var(--shadow); }
+.composer-shell:has(.composer-float > :not(.scroll-latest), .composer-scripts) .scroll-latest,
 .scroll-latest:disabled { display: none; }
 .continue-reply { justify-self: start; color: var(--accent-text); font-size: 13px; }
 .conversation-drop-hint,

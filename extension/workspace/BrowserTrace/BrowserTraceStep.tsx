@@ -7,6 +7,7 @@ import { useAuiState } from '@assistant-ui/react';
 import { useState } from 'react';
 import { browserPayloadForDisplay, browserStepTarget, browserToolTitle } from '@/extension/workspace/browser-trace';
 import type { BrowserTrace as Trace } from '@/extension/workspace/browser-trace';
+import { HighlightedCode } from '@/extension/workspace/MarkdownContent/HighlightedCode';
 import { CodeBlock } from '@/extension/workspace/MarkdownContent/CodeBlock';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 
@@ -38,37 +39,44 @@ export function BrowserTraceStep({ item }: { item: Trace[number] }) {
   const awaitingScript = useAuiState((s) => item.state === 'running' && !s.thread.isRunning &&
     (item.tool === 'runPageScript' || item.tool === 'savePageScript'));
   const state = awaitingScript ? 'waiting' : item.state;
-  const target = state !== 'waiting' && browserStepTarget(item);
+  const target = browserStepTarget(item);
   const note = (state === 'failure' || state === 'partial' || state === 'needs-user') && item.result;
   const [requestLabel, resultLabel] = stepDetails[item.tool] ?? ['请求', '结果'];
-  const hasDraft = item.state === 'success' && Boolean(item.draftId && item.code);
-  const parameters = expanded && !hasDraft ? browserPayloadForDisplay(item.parameters) : undefined;
-  const response = expanded && !hasDraft ? browserPayloadForDisplay(item.response) : undefined;
-  return <li>
-    <details className='browser-trace-step' onToggle={(event) => setExpanded(event.currentTarget.open)}>
-      <summary>
-        <WorkspaceIcon name='chevron-down' />
-        <span>{browserToolTitle(item.tool)}</span>
-        {target && <bdi className='browser-trace-target' title={target}>{target}</bdi>}
-        <small data-state={item.verified ? 'verified' : state}>{item.verified ? '已验证' : item.plan ? '已制定' : states[state]}</small>
-      </summary>
+  const readingScript = item.tool === 'readPageScript' && item.code;
+  const parameters = !readingScript && expanded && browserPayloadForDisplay(item.parameters);
+  const response = !readingScript && expanded && browserPayloadForDisplay(item.response);
+  const title = item.tool === 'listPageScripts' && item.response?.includes('"execution"') ? '查看运行情况' :
+    item.tool === 'inspectPage' && item.code ? '查询网页' : browserToolTitle(item.tool);
+  const status = item.verified ? '已验证' : item.plan ? '已制定' : states[state];
+  const hasDetail = Boolean(item.code || item.result || item.plan || item.response && item.response !== '{}' ||
+    item.parameters && item.parameters !== '{}' || item.screenshot && !item.showInReply);
+  const summary = <>
+    <i aria-hidden='true'>{state === 'success' && <WorkspaceIcon name='check' />}</i>
+    <span>{title}</span>
+    {target && <bdi className='browser-trace-target' title={target}>{target}</bdi>}
+    <small data-state={item.verified ? 'verified' : state}>{status}</small>
+    {hasDetail && <WorkspaceIcon name='chevron-down' />}
+  </>;
+  return <div className='browser-trace-step' data-phase={state}>
+    {hasDetail ? <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary className='browser-trace-line'>{summary}</summary>
       {expanded && <div className='browser-trace-detail'>
         {item.screenshot && !item.showInReply && <figure className='page-screenshot'>
           <img src={item.screenshot} alt='网页截图' />
         </figure>}
-        {!hasDraft && <section className='browser-trace-payload' aria-label={requestLabel} data-section='request'>
-          <header><span>{requestLabel}</span><code>{item.tool}</code></header>
-          {parameters && <pre tabIndex={0}><code>{parameters}</code></pre>}
+        {parameters && <section aria-label={requestLabel} data-section='request'>
+          <header>{requestLabel}</header>
+          <pre tabIndex={0}><HighlightedCode language='json' code={parameters} /></pre>
         </section>}
-        {item.code && <CodeBlock code={item.code} language='javascript' settled={item.state !== 'running'} />}
-        {!hasDraft && (response || item.result) && <section className='browser-trace-payload' aria-label={resultLabel} data-section='result'>
-          <header><span>{resultLabel}</span>{item.responseTruncated && <small>部分内容</small>}</header>
-          {response ? <pre tabIndex={0}><code>{response}</code></pre> : item.result && <p>{item.result}</p>}
+        {item.code && <CodeBlock script code={item.code} language='javascript' settled={state !== 'running'} />}
+        {(response || item.result) && <section aria-label={resultLabel} data-section='result'>
+          <header>{resultLabel}{item.responseTruncated && <small>部分内容</small>}</header>
+          {response ? <pre tabIndex={0}><HighlightedCode language='json' code={response} /></pre> : <p>{item.result}</p>}
         </section>}
       </div>}
-    </details>
+    </details> : <div className='browser-trace-line' role='status'>{summary}</div>}
     {item.plan && !expanded && <ol className='browser-trace-plan'>{item.plan.map((step, index) =>
       <li key={index}>{step}</li>)}</ol>}
     {!expanded && note && <p className='browser-trace-note'>{note}</p>}
-  </li>;
+  </div>;
 }

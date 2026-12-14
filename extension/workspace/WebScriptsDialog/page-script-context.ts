@@ -11,7 +11,6 @@ import type { PageScriptControls } from './use-page-scripts';
 export type PageScriptContextValue = {
   url: URL | undefined;
   controls: PageScriptControls;
-  pendingMessageId?: string;
   pending: ScriptAction[];
   resolve: (id: string) => ScriptDraft | undefined;
   canApprove: boolean;

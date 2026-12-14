@@ -62,10 +62,9 @@ export function useScriptSession(source: PageSource | null, messages: WorkspaceM
     if (!saved) await controls.execute({ kind: 'save', script: draft });
     await complete(action, { status: 'saved', scriptId: draft.base?.id ?? draft.id });
   }, [canApprove, complete, controls.execute, controls.scripts, run]);
-  const pendingMessageId = pending.length ? messages.at(-1)?.id : undefined;
   const context = useMemo<PageScriptContextValue>(() => ({
-    url, controls, pendingMessageId,
+    url, controls,
     pending, resolve, canApprove, run, save, approve, skip,
-  }), [url, controls, pendingMessageId, pending, resolve, canApprove, run, save, approve, skip]);
+  }), [url, controls, pending, resolve, canApprove, run, save, approve, skip]);
   return { context, url, controls, dialog, edit, close, saveDraft };
 }

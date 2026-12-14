@@ -3,12 +3,12 @@
  * @description 排列聊天里的脚本名称、运行操作和展开代码
  * @author yunhungo
  */
-.page-script-cards { display: grid; gap: .4rem; margin-block: .5rem .2rem; }
+.page-script-cards { display: grid; gap: var(--agent-sm); margin-block: var(--agent-sm); }
 .page-script-card {
   min-inline-size: 0;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-subtle);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--agent-md);
+  background: var(--popover);
   color: var(--ink);
   overflow: hidden;
 }
@@ -18,14 +18,14 @@
   align-items: center;
   gap: .3rem;
 }
-.page-script-card-bar { flex-wrap: wrap; padding: .4rem .48rem; }
+.page-script-card-bar { flex-wrap: wrap; padding: var(--agent-sm); }
 .page-script-card-name {
   display: grid;
   flex: 1 1 8ch;
   min-inline-size: 0;
   line-height: 1.3;
 
-  strong, span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  strong, span { overflow-wrap: anywhere; }
   strong { font-size: 13px; color: var(--ink-strong); }
   span { color: var(--muted); font-size: 11px; }
 }
@@ -35,8 +35,7 @@
   flex: 0 0 30px;
   inline-size: 30px;
   block-size: 30px;
-  border-radius: 7px;
-  background: var(--selected);
+  border-radius: var(--radius-control);
   color: var(--accent-text);
 }
 .page-script-card-actions { margin-inline-start: auto; gap: 2px; }
@@ -57,10 +56,7 @@
 .page-script-card-code {
   border-block-start: 1px solid var(--line);
   .markdown-code { margin: 0; border: 0; border-radius: 0; }
-  &.markdown-content .markdown-code pre {
-    max-block-size: min(18rem, 45dvh);
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
 }
 .page-script-card-error { margin: 0; padding: .4rem .55rem; color: var(--error); font-size: 12px; }
+
+.page-script-card-name [draggable='true'] { cursor: grab; }

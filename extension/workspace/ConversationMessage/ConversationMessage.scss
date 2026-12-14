@@ -214,3 +214,12 @@
   .workspace-icon { inline-size: 12px; block-size: 12px; }
   &[aria-expanded='true'] .workspace-icon { transform: rotate(180deg); }
 }
+
+.user-script-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--accent-text);
+  .workspace-icon { flex: none; inline-size: 14px; block-size: 14px; }
+}
