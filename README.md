@@ -37,10 +37,10 @@
 
 ### 安装带网页 Agent 的开发版
 
-使用 Git 和 Node.js 22.12 或更高版本，从 [`codex/web-chat-agent` 分支](https://github.com/yunhungo/x-deepseek-quick/tree/codex/web-chat-agent) 构建扩展。
+网页 Agent 已包含在 [`main` 分支](https://github.com/yunhungo/x-deepseek-quick/tree/main) 中。使用 Git 和 Node.js 22.12 或更高版本构建扩展。
 
 ```sh
-git clone --branch codex/web-chat-agent --single-branch https://github.com/yunhungo/x-deepseek-quick.git
+git clone https://github.com/yunhungo/x-deepseek-quick.git
 cd x-deepseek-quick
 npm ci
 npm run build:extension
