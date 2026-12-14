@@ -20,6 +20,31 @@ export async function capturePageTarget(source: PageSource): Promise<PageTarget>
   return { tabId: source.id, documentId: frame.documentId, url: source.url };
 }
 
+export async function captureAgentPageTarget(source: PageSource): Promise<PageTarget> {
+  const original = pageURL(source.url);
+  const tab = await chrome.tabs.get(source.id).catch(() => null);
+  const live = tab?.url && pageURL(tab.url);
+  if (!original || !live || live.origin !== original.origin) throw new Error(pageChanged);
+  return capturePageTarget({ ...source, url: live.href });
+}
+
 export function injectionTarget(page: PageTarget): chrome.scripting.InjectionTarget {
   return { tabId: page.tabId, documentIds: [page.documentId] };
+}
+
+export async function withinPageTime<T>(request: Promise<T>, ms: number, signal?: AbortSignal): Promise<T | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
+  const waiting = new Promise<undefined>((resolve) => {
+    stop = () => resolve(undefined);
+    timer = setTimeout(stop, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+    if (signal?.aborted) stop();
+  });
+  try {
+    return await Promise.race([request.catch(() => undefined), waiting]);
+  } finally {
+    clearTimeout(timer);
+    if (stop) signal?.removeEventListener('abort', stop);
+  }
 }

@@ -22,6 +22,11 @@ const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/w
 const { createTranscript, transcript } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
 const { transportMessages } = await server.ssrLoadModule('/extension/workspace/agent.ts');
 const { pendingScriptActions, shouldResumeScriptActions } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
+const { pageClickInput } = await server.ssrLoadModule('/extension/web-agent/page-interaction.ts');
+const { createBrowserTask, taskContinuation } = await server.ssrLoadModule('/extension/web-agent/browser-task.ts');
+const { taskBudget } = await server.ssrLoadModule('/extension/web-agent/task-runtime.ts');
+const end = { paused: false, interrupted: false, awaiting: false, declined: false, failed: false, hasAnswer: true };
+const { taskTabURL } = await server.ssrLoadModule('/extension/web-agent/page-tabs.ts');
 
 const code = 'page.hide(".sponsored");\npage.style("body", { "background-color": "#151515", color: "#eee" });';
 
@@ -148,6 +153,33 @@ test('image eviction counts only real screenshots and keeps errors and the origi
   assert.equal(messages[2].content[0].output.value[0].data, 'first-image');
 });
 
+test('task checkpoint records uncertainty and blocks a second dispatch before verification', async () => {
+  const source = { id: 7, url: 'https://example.com/article', host: 'example.com' };
+  const task = createBrowserTask('profile', source, 'conversation', 'run', '展开评论');
+  let changes = 0;
+  const click = () => task.perform('点击', '展开', 'same-button', async () => {
+    changes++;
+    return { status: 'unverified', dispatched: true };
+  });
+  for (let i = 0; i < 3; i++) await click();
+  assert.equal((await click()).error !== undefined, true);
+  assert.equal(changes, 1);
+  await task.finish(end);
+  assert.equal(task.get().status, 'partial');
+  assert.match(taskContinuation(task.get()), /结果尚不明确/);
+  await task.pause();
+  assert.equal((await click()).error !== undefined, true);
+  assert.equal(changes, 1);
+});
+
+test('task tabs resolve only same-origin routes, including the original port', () => {
+  const source = { id: 7, url: 'https://example.com:8443/a', host: 'example.com' };
+  assert.equal(taskTabURL(source, '/b')?.href, 'https://example.com:8443/b');
+  assert.equal(taskTabURL(source, 'https://example.com/b'), null);
+  assert.equal(taskTabURL(source, 'https://different.example:8443/b'), null);
+  assert.equal(taskTabURL(source, 'javascript:void(0)'), null);
+});
+
 test('drafts work before observation and page reads stay pinned without a per-tool call cap', async (t) => {
   const target = { tabId: 7, documentId: 'current-page', url: 'https://example.com/article?private=1' };
   const source = { id: target.tabId, url: target.url, host: 'example.com' };
@@ -240,4 +272,95 @@ test('run and save requests appear live, keep their outputs for the same turn an
   }) };
   assert.equal(shouldResumeScriptActions([approved], resumed), true);
   assert.equal(shouldResumeScriptActions([approved], resumed), false);
+});
+
+const page = { id: 17, url: 'https://example.org/notes', host: 'example.org' };
+const target = { tabId: page.id, documentId: 'notes', url: page.url };
+const check = { tabId: page.id, path: '/notes', expect: { selector: '#receipt', state: 'visible', text: '已送达' } };
+function run(previous) {
+  return createBrowserTask('profile', page, 'conversation', crypto.randomUUID(), '提交并检查回执', previous);
+}
+
+test('runtime separates answers, approvals, blocked actions, refusals and confirmed outcomes', async () => {
+  for (const [event, status] of [[end, 'answered'], [{ ...end, awaiting: true }, 'approval'],
+    [{ ...end, paused: true }, 'paused'], [{ ...end, failed: true }, 'partial'],
+    [{ ...end, declined: true }, 'declined'], [{ ...end, interrupted: true }, 'partial']]) {
+    const task = run();
+    await task.finish(event);
+    assert.equal(task.get().status, status);
+  }
+  const task = run();
+  await task.perform('提交', '提交建议', 'first', async () => ({ status: 'blocked' }));
+  await task.finish(end);
+  assert.equal(task.get().status, 'partial');
+  await task.perform('点击', '查看', 'other', async () => ({ status: 'verified' }));
+  await task.finish(end);
+  assert.equal(task.get().status, 'partial');
+  await task.perform('提交', '提交建议', 'first', async () => ({ status: 'already-met' }));
+  await task.finish(end);
+  assert.equal(task.get().status, 'complete');
+  assert.equal(task.get().steps[0].result, 'blocked');
+  assert.equal(task.get().steps[0].resolved, true);
+});
+
+test('a delayed receipt resolves the original action on resume without re-dispatching it', async () => {
+  const task = run();
+  let sent = 0;
+  const submit = (instance) => instance.perform('提交', '提交建议', 'submit #advice', async () => {
+    sent++;
+    return { status: 'unverified', dispatched: true };
+  }, undefined, check);
+  await submit(task);
+  await task.finish(end);
+  const next = run(structuredClone(task.get()));
+  assert.match((await submit(next)).error, /读取/);
+  await next.observe(async () => false, true);
+  assert.match((await submit(next)).error, /勿重复/);
+  assert.equal(sent, 1);
+  await next.observe(async (condition) => {
+    assert.deepEqual(condition, check);
+    return true;
+  }, true);
+  await next.finish(end);
+  assert.equal(next.get().status, 'complete');
+  assert.equal(next.get().steps.length, 1);
+  assert.equal(next.get().steps[0].resolved, true);
+  assert.match((await submit(next)).error, /勿重复提交/);
+  assert.equal(sent, 1);
+});
+
+test('the final page condition can fail even when intermediate actions succeeded', async () => {
+  const task = run();
+  const steps = ['填写内容', '等待回执'];
+  await task.plan(steps, check);
+  await task.perform('填写', '昵称', 'nickname', async () => ({ status: 'verified' }));
+  assert.match((await task.plan(steps, check)).error, /不能替换/);
+  await task.observe(async () => false, true);
+  await task.finish(end);
+  assert.equal(task.get().status, 'partial');
+  const resumed = run(task.get());
+  assert.match(taskContinuation(resumed.get()), /等待回执/);
+  assert.deepEqual(await resumed.observe(async () => true, true), { goalMet: true });
+  await resumed.finish(end);
+  assert.equal(resumed.get().status, 'complete');
+});
+
+test('task budget is cumulative across SDK approval requests and restored task ids', async () => {
+  const task = run();
+  await task.beginModelStep();
+  await task.finish({ ...end, awaiting: true });
+  const resumed = run(task.get());
+  for (let index = 1; index < taskBudget.modelSteps; index++) await resumed.beginModelStep();
+  await assert.rejects(resumed.beginModelStep(), /停止/);
+  assert.equal(resumed.get().status, 'limit');
+  const operations = run();
+  let changes = 0;
+  for (let index = 0; index <= taskBudget.actions; index++) {
+    await operations.perform('填写', '名称', String(index), async () => {
+      changes++;
+      return { status: 'verified' };
+    });
+  }
+  assert.equal(changes, taskBudget.actions);
+  assert.equal(operations.get().status, 'limit');
 });

@@ -4,6 +4,20 @@
  * @author yunhungo
  */
 
+import { z } from 'zod';
+
+const legacyRef = z.uuid();
+export const pageRef = z.string().max(36).refine((value) => /^e[0-9a-f]{8}\.[0-9a-z]+$/.test(value) || legacyRef.safeParse(value).success);
+
+export type PageElementReference = { element: WeakRef<HTMLElement>; name: string; url: string; href?: string; role: string | null };
+export type PageElementRegistry = {
+  scope: string;
+  next: number;
+  byId: Map<string, PageElementReference>;
+  byElement: WeakMap<HTMLElement, string>;
+  clicks: Set<string>;
+};
+
 // Chrome serializes this function for the isolated world.
 export function snapshotPage(expectedURL: string, query: string) {
   if (location.href !== expectedURL || !document.body) return { error: '来源网页已变化，请重新发起请求。' };
