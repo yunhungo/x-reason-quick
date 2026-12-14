@@ -12,6 +12,7 @@ import { SelectionQuoteBar } from '@/extension/workspace/SelectionQuoteBar/Selec
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 import type { MessageQuote } from '@/extension/workspace/conversation-history';
 import { browserImageDrag, droppedImageFile, droppedImageURL } from './dropped-image';
+import { useThreadFollow } from './use-thread-follow';
 
 // Adapted from assistant-ui's Elements Thread (MIT), with extension-specific composer and status slots.
 // Copyright (c) 2026 AgentbaseAI Inc. MIT license terms are reproduced in the project LICENSE.
@@ -34,6 +35,7 @@ type Props = {
 export function Thread({ toolbar, composer, prompt, children, pricing, onOpenSettings, onQuote, onJumpQuote, transcriptRef,
   quoteJumpActive, quoteDisabled, attachmentDisabled }: Props) {
   const aui = useAui();
+  const { viewport, column } = useThreadFollow(quoteJumpActive);
   const [imageDragging, setImageDragging] = useState(false);
   const [dropError, setDropError] = useState('');
   const current = useRef({ disabled: attachmentDisabled, mounted: true });
@@ -74,9 +76,9 @@ export function Thread({ toolbar, composer, prompt, children, pricing, onOpenSet
       }, () => { if (current.current.mounted) setDropError('无法读取拖入的图片。'); });
     }}>
   <ThreadPrimitive.Root className='conversation' data-image-dragging={imageDragging && !attachmentDisabled || undefined}>
-    <ThreadPrimitive.Viewport className='conversation-feed' autoScroll={!quoteJumpActive}>
+    <ThreadPrimitive.Viewport className='conversation-feed' ref={viewport} autoScroll={false} scrollToBottomOnRunStart={false}>
       {toolbar}
-      <div className='thread-column'>
+      <div className='thread-column' ref={column}>
         <AuiIf condition={(s) => s.thread.isEmpty}>
           <div className='conversation-empty'><h1>有什么想聊的？</h1></div>
         </AuiIf>
@@ -86,7 +88,7 @@ export function Thread({ toolbar, composer, prompt, children, pricing, onOpenSet
         </div>
         <ThreadPrimitive.ViewportFooter className='composer-shell'>
           <div className='composer-float'>
-            <ThreadPrimitive.ScrollToBottom className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'>
+            <ThreadPrimitive.ScrollToBottom behavior='instant' className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'>
               <WorkspaceIcon name='chevron-down' />
             </ThreadPrimitive.ScrollToBottom>
             {prompt}

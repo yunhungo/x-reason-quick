@@ -129,6 +129,8 @@
 :root[data-floating='true'] .composer-shell { background: transparent; }
 :root[data-floating='true'] .composer-shell::before { display: none; }
 .scroll-latest { border-radius: 50%; background: var(--canvas); border-color: var(--line); box-shadow: var(--shadow); }
+.conversation-feed[data-following] { overflow-anchor: none; }
+.conversation-feed[data-following] .scroll-latest,
 .composer-shell:has(.composer-float > :not(.scroll-latest), .composer-scripts) .scroll-latest,
 .scroll-latest:disabled { display: none; }
 .continue-reply { justify-self: start; color: var(--accent-text); font-size: 13px; }

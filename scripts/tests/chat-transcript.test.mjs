@@ -372,3 +372,69 @@ test('search history bounds steps, text and sources and rejects non-HTTP URLs', 
   assert.equal(searchStepsSchema.parse([...previous, previous[0]]), undefined);
   assert.equal(searchStepsSchema.parse([{ ...previous[0], url: 'javascript:alert(1)' }]), undefined);
 });
+
+test('stream following coalesces growth, yields to readers and restarts only at the end or on request', async (t) => {
+  const { followThread } = await server.ssrLoadModule('/extension/workspace/Thread/use-thread-follow.ts');
+  const frames = new Map();
+  let tick = 0, sequence = 0, resize, disconnected = false;
+  const motion = { matches: false };
+  const mocks = {
+    matchMedia: () => motion,
+    requestAnimationFrame(fn) { frames.set(++sequence, fn); return sequence; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+    ResizeObserver: class {
+      constructor(fn) { resize = fn; }
+      observe() {}
+      disconnect() { disconnected = true; }
+    },
+    Element: class extends EventTarget {},
+  };
+  for (const [name, value] of Object.entries(mocks)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => { if (previous) Object.defineProperty(globalThis, name, previous); else delete globalThis[name]; });
+  }
+  const feed = Object.assign(new Element(), { scrollTop: 500, clientHeight: 300, scrollHeight: 800, dataset: {} });
+  const follow = followThread(feed, new Element());
+  function next() {
+    assert.equal(frames.size, 1);
+    const [id, frame] = frames.entries().next().value;
+    frames.delete(id);
+    frame(tick += 16);
+    feed.dispatchEvent(new Event('scroll'));
+  }
+  follow.resume();
+  feed.scrollHeight += 120;
+  resize();
+  resize();
+  next();
+  assert.ok(feed.scrollTop > 500 && feed.scrollTop < 620);
+  feed.dispatchEvent(Object.assign(new Event('wheel'), { deltaY: -80 }));
+  assert.equal(frames.size, 0);
+  feed.scrollTop = 420;
+  feed.dispatchEvent(new Event('scroll'));
+  feed.scrollHeight += 100;
+  resize();
+  assert.equal(frames.size, 0);
+  assert.equal(feed.scrollTop, 420);
+  feed.scrollTop = 720;
+  feed.dispatchEvent(new Event('scroll'));
+  motion.matches = true;
+  feed.scrollHeight += 200;
+  next();
+  assert.equal(feed.scrollTop, 920);
+  assert.equal(frames.size, 0);
+  follow.pause();
+  resize();
+  assert.equal(frames.size, 0);
+  follow.resume();
+  feed.clientHeight = 0;
+  next();
+  assert.equal(frames.size, 0);
+  feed.clientHeight = 300;
+  resize();
+  follow.dispose();
+  assert.equal(frames.size, 0);
+  assert.ok(disconnected);
+  assert.equal(feed.dataset.following, undefined);
+});
