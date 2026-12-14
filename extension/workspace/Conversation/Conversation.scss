@@ -32,10 +32,6 @@
   user-select: none;
 }
 :root[data-embedded='true'] .conversation-bar { display: flex; pointer-events: none; }
-:root[data-floating='true'] .conversation-bar {
-  background: linear-gradient(to bottom, var(--canvas) 75%, transparent);
-}
-:root[data-embedded='true']:not([data-floating='true']) .conversation-bar { background: var(--canvas); pointer-events: auto; }
 :root[data-embedded='true'] .conversation-bar .history-open { pointer-events: auto; }
 .conversation-bar[data-script-controls] { display: flex; }
 .conversation-script-controls {
