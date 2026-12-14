@@ -1,110 +1,112 @@
 <!--
 @created 2026-11-03
-@description 说明 DSQuick 的安装、使用、开发与发布方式
+@description 介绍 DSQuick 的安装方式、API 聊天、网页 Agent 与数据权限
 @author yunhungo
 -->
-# DSQuick
+<p align="center">
+  <img src="src-tauri/icons/128x128.png" width="84" height="84" alt="">
+</p>
 
-DSQuick 是面向 Chrome 和桌面的 AI 聊天工具。Chrome 扩展可在当前网页旁打开 DeepSeek、豆包或自己的 API 聊天。桌面应用通过独立窗口打开官网，也提供同一套 API 聊天工作台。
+<h1 align="center">DSQuick</h1>
 
-[Chrome 应用商店](https://chromewebstore.google.com/detail/dsquick/hlkmfhppbioekgogacneaefppejlhjgl) · [桌面版 Releases](https://github.com/yunhungo/x-deepseek-quick/releases) · [反馈问题](https://github.com/yunhungo/x-deepseek-quick/issues)
+<p align="center">
+  面向 Chrome 和桌面的 AI 聊天工具，支持 DeepSeek、豆包和自定义 API。<br>
+  在浏览器中用网页 Agent 读取内容、操作页面，并将常用的样式调整保存为脚本。
+</p>
+
+<p align="center">
+  <a href="https://chromewebstore.google.com/detail/dsquick/hlkmfhppbioekgogacneaefppejlhjgl">Chrome 应用商店</a> ·
+  <a href="https://github.com/yunhungo/x-deepseek-quick/releases/latest">桌面版下载</a> ·
+  <a href="#网页-agent">网页 Agent</a> ·
+  <a href="docs/development.md">开发文档</a> ·
+  <a href="https://github.com/yunhungo/x-deepseek-quick/issues">反馈问题</a>
+</p>
 
 ## 安装
 
-| 平台 | 安装方式 |
-| --- | --- |
-| Chrome 116 及以上 | 在 Chrome 应用商店安装 DSQuick。也可按下方说明从源码加载扩展。 |
-| macOS（Apple Silicon、Intel） | 从 GitHub Releases 下载对应架构的 `.dmg`，打开后将 DSQuick 拖到「应用程序」。 |
-| Windows x64 | 从 GitHub Releases 下载并运行 `.exe` 安装程序。 |
-| Debian / Ubuntu x64 | 从 GitHub Releases 下载 `.deb`，使用系统软件包管理器安装。 |
+日常使用可直接安装 [Chrome 扩展](https://chromewebstore.google.com/detail/dsquick/hlkmfhppbioekgogacneaefppejlhjgl) 或下载 [桌面版](https://github.com/yunhungo/x-deepseek-quick/releases/latest)。体验网页 Agent 请使用 [Chrome 开发版](#安装带网页-agent-的开发版)。
 
-桌面包可用时会列在 Release 的 **Assets** 下。首个桌面 Release 发布前可从源码构建。CI 中的 macOS 安装包使用临时签名，未经过 Apple 公证。Windows 安装包未使用发布证书签名。
+| 平台 | 安装说明 |
+| --- | --- |
+| Chrome 116 及以上 | 在应用商店点击「添加至 Chrome」，将 DSQuick 固定到工具栏。 |
+| macOS | 选择 Apple Silicon（`aarch64`）或 Intel（`x86_64`）对应的 `.dmg`，将 DSQuick 拖入「应用程序」。 |
+| Windows x64 | 运行以 `x64-setup.exe` 结尾的安装程序。 |
+| Debian / Ubuntu x64 | 用系统软件包管理器安装以 `amd64.deb` 结尾的文件。 |
+
+发布页提供 `SHA256SUMS.txt` 用于校验下载文件。macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装包未使用发布证书签名。
+
+### 安装带网页 Agent 的开发版
+
+使用 Git 和 Node.js 22.12 或更高版本，从 [`codex/web-chat-agent` 分支](https://github.com/yunhungo/x-deepseek-quick/tree/codex/web-chat-agent) 构建扩展。
+
+```sh
+git clone --branch codex/web-chat-agent --single-branch https://github.com/yunhungo/x-deepseek-quick.git
+cd x-deepseek-quick
+npm ci
+npm run build:extension
+```
+
+打开 `chrome://extensions`，启用「开发者模式」，点击「加载已解压的扩展程序」，选择项目中的 **`extension/dist`** 目录。更新后重新构建并在扩展管理页点击「重新加载」，再刷新目标网页。
 
 ## 快速开始
 
 ### Chrome 扩展
 
-1. 点击工具栏的 DSQuick 图标，打开悬浮聊天或 Chrome 固定侧栏。也可使用 macOS 的 ⌘⇧D 或其他平台的 Ctrl+Shift+D。
-2. 从面板左上角切换 DeepSeek、豆包或自定义 API 聊天。悬浮窗可拖动、缩放和固定，双击标题栏空白处恢复默认布局。
-3. 用面板工具栏选择网页元素或提取整页正文，确认附件后再发送。已有正文选区时优先使用选中文字。单独选中的图片可作为 PNG 添加。
-4. 在 `chrome://extensions/shortcuts` 调整唤起、切换服务和网页采集快捷键。
+点击浏览器工具栏的 DSQuick 图标，打开悬浮窗或固定侧栏。用左上角菜单切换 DeepSeek、豆包或 API 聊天。选中一段文字后点击采集按钮，即可将选区作为附件发送。也可以选择网页元素、图片或整页正文。
+
+按 <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>（macOS）或 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>（其他平台）可快速唤起扩展。在 `chrome://extensions/shortcuts` 中可修改快捷键。
+
+[观看网页选区演示（35 秒）](https://github.com/user-attachments/assets/18e05584-a51e-4680-83d6-9675772613c5) · [下载 MP4](docs/media/dsquick-web-demo.mp4)
 
 ### 桌面应用
 
-在「服务」菜单打开 DeepSeek、豆包、Gemini、Google AI Mode、千问、Qwen 或 ChatGPT。macOS 可按住 Ctrl，再按 M 循环选择服务，松开 Ctrl 确认。在「服务设置」中可以更改快捷键和默认服务。
+在「服务」菜单中选择 DeepSeek、豆包、Gemini、Google AI Mode、千问、Qwen 或 ChatGPT。macOS 可按住 <kbd>Ctrl</kbd>，轻按 <kbd>M</kbd> 循环选择服务，松开 <kbd>Ctrl</kbd> 确认。
 
-### 自定义 API 聊天
+### 连接自己的 API
 
-在扩展设置的「聊天入口」或桌面端的「服务设置」中点「添加聊天」。选择接口，填写 API Base URL 和所需的 API Key，然后获取模型列表或手动输入模型 ID。可使用 DeepSeek、OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 和火山方舟。
+1. 打开扩展设置中的「聊天入口」或桌面应用中的「服务设置」，点击「添加聊天」。
+2. 选择接口类型，填写服务商提供的 Base URL 和 API Key。
+3. 获取模型列表或手动输入模型 ID，保存后从聊天菜单切换到该模型。
 
-工作台支持本地会话、模型切换、思考档位和流式 Markdown。兼容的接口可显示联网搜索过程与可点击的引用。生成速度面板显示首字延迟、均速和速度曲线。设置模型单价后，可以查看单次请求和整场会话的 Token 用量与人民币费用估算。实际费用以服务商账单为准。
+支持 DeepSeek、OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini API 和火山方舟。思考档位、联网搜索、来源引用与图片输入取决于接口和模型能力。
 
-从目标网页打开 Chrome 扩展中的 API 聊天，用输入栏的机器人图标开启网页 Agent。可以请模型查看本页、定位元素，或生成深色主题和隐藏广告的脚本。聊天里的脚本卡片可以直接试运行、撤销、查看代码和保存。标题栏的 JS 图标打开本页脚本列表，可编辑、删除、启用自动运行或让 Agent 优化已有脚本。新脚本仅在当前同源站点生效。可用 `@` 或拖拽引用脚本，点击脚本名称可查看运行情况。图片可以直接拖进聊天。网页观察会将读取到的网页信息发送给所选 API。 [网页 Agent 实现与调研](docs/implementation.md#网页-agent)
+输入栏的仪表显示当前上下文占比。点开可查看 Token 用量和会话累计费用。费用按你配置的模型单价估算，实际费用以服务商账单为准。生成速度面板可查看首字延迟、平均速度和速度曲线。
 
-## 演示
+## 网页 Agent
 
-在 MDN 页面中拖动悬浮面板，选取一段网页内容作为附件，再向 DeepSeek 提问。
+在目标网页打开扩展，选择支持工具调用的 **API 聊天**，点击输入栏的机器人图标。旁边的下拉菜单控制当前站点的权限。首次使用建议保留「询问」。
 
-https://github.com/user-attachments/assets/18e05584-a51e-4680-83d6-9675772613c5
-
-[下载演示视频（MP4，约 35 秒）](docs/media/dsquick-web-demo.mp4)
-
-## 本机数据和权限
-
-自定义 API 的 Key 和会话存储在本机，请求直接发往配置的接口。桌面应用和 Chrome 扩展各自保存数据。扩展在用户触发网页采集时读取当前页面，并在需要调用自定义服务时请求对应的站点权限。网页内容会在用户发送消息后传给所选服务。
-
-官网登录由对应服务处理。若服务要求完整浏览器环境，可以从 DSQuick 打开官网。窗口适配、登录共享、网页采集边界和故障排查见 [实现说明](docs/implementation.md)。
-
-## 开发
-
-需要 Node.js 20.19+（20.x）或 22.12+。桌面构建另外需要 Rust 1.90.0 与对应的系统工具。macOS 使用 Xcode 命令行工具，Linux 需要 GTK 3 和 WebKitGTK 4.1，Windows 需要 MSVC 与 WebView2。[Tauri 环境要求](https://v2.tauri.app/start/prerequisites/)
-
-```sh
-npm ci
-npm test
-```
-
-启动桌面开发环境：
-
-```sh
-npm run tauri dev
-```
-
-构建 Chrome 扩展：
-
-```sh
-npm run build:extension
-```
-
-在 `chrome://extensions` 开启开发者模式，选择「加载已解压的扩展程序」，打开 `extension/dist`。修改后重新构建，在扩展管理页重新加载 DSQuick，再刷新使用面板的网页。
-
-| 路径 | 职责 |
+| 想做什么 | 可以这样提问 |
 | --- | --- |
-| [extension/](extension/) | Chrome 扩展入口、悬浮面板和 API 工作台。 |
-| [src/](src/) | 桌面前端和 Tauri 桥接。 |
-| [src-tauri/](src-tauri/) | 原生窗口、快捷键、网站适配与安装包配置。 |
-| [shared/](shared/) | 桌面与扩展共用的服务目录和 UI 逻辑。 |
-| [scripts/](scripts/) | 构建、打包和自动化测试。 |
+| 提取信息 | “列出前三篇文章的标题和链接，按页面顺序排列。” |
+| 操作页面 | “展开评论，找出作者的回复，按时间排序。” |
+| 清理广告占位 | “隐藏列表里的推广卡片，收起空白，保留右侧热门话题。” |
+| 调整阅读样式 | “给文章加夜间模式，降低背景亮度，保留图片原色。” |
 
-## 发布流程
+### 试用与复用脚本
 
-[CI and Release](.github/workflows/release.yml) 在面向 `main` 的 PR 和推送上执行测试、构建前端与扩展，并生成可下载的扩展 ZIP。推送与桌面版本匹配的 `vX.Y.Z` 标签时，CI 还会构建 macOS（Apple Silicon、Intel）、Windows x64 和 Linux x64 的安装包。构建通过后，工作流生成 SHA-256 校验文件，并将安装包、扩展 ZIP 和校验文件附到同一个 GitHub Release 草稿。
+在聊天里查看脚本源码并试运行。效果不合适可以撤销，满意后再保存。隐藏广告通过调整页面样式实现，广告资源仍可能加载。
 
-1. 更新桌面版本时，同步修改 `src-tauri/tauri.conf.json`、Rust 清单及锁文件、npm 清单及锁文件。需要发布扩展新版本时，递增 `extension/manifest.json` 的版本。
-2. 在通过 CI 的提交上创建并推送对应桌面版本的标签，再检查 GitHub Release 草稿中的产物和发布说明。
-3. 验证后发布 Release。Chrome 应用商店使用同一个扩展 ZIP，在开发者后台上传 ZIP、更新截图并提交审核。
+点击标题栏的 **JS** 图标查看本站脚本。点击脚本名称可查看运行状态。启用「自动运行」后，扩展会在匹配页面本地执行已保存的脚本，无需再次调用模型。要修改脚本，可在输入框用 `@` 引用它，或将它拖入聊天框。
 
-本地重建商店 ZIP 需要 Python 3.9 或以上：
+## 权限与数据
 
-```sh
-npm run build:extension
-python3 scripts/package-extension.py .myself/homeless/chrome-store-release
-```
+| 站点权限 | Agent 可以做什么 |
+| --- | --- |
+| 只读 | 读取网页信息，禁止修改页面。 |
+| 询问（默认） | 读取网页，点击、填写或试运行脚本前请求确认。 |
+| 自动 | 可自动执行填写、打开标签页和试运行样式等操作。提交表单、上传文件和保存脚本仍需确认。 |
 
-本地构建 Windows 或 Linux 安装包可运行 `npm run tauri build`。macOS 先运行 `npm run tauri build -- --bundles app`，再运行 `npm run package:mac` 生成并校验 DMG，也可通过 `APPLE_SIGNING_IDENTITY` 指定本机签名身份。桌面安装包位于 `src-tauri/target/release/bundle/`。
+- **本机数据**　扩展与桌面应用分别在本机保存 API 配置和会话。网页登录由对应的服务商处理。
+- **模型请求**　自定义 API 请求直接发往配置的服务。你发送的附件、Agent 读取的网页内容和用于视觉分析的截图可能包含私人信息。密码、验证码和支付信息请在原网页中自行填写。
+- **脚本范围**　新脚本限定在同一来源，即协议、主机和端口均相同的网站。开启自动运行需要授予相应站点权限。
 
-## 贡献与许可证
+## 开发与反馈
 
-提交问题时，请提供 DSQuick 版本、平台和复现步骤。涉及 API 聊天时，请注明接口类型，删除日志中的密钥及会话内容。
+[开发、构建与发布](docs/development.md) · [实现与故障排查](docs/implementation.md) · [网页 Agent 设计](docs/browser-agent-design.md)
 
-项目采用 [MIT 许可证](LICENSE)。第三方服务、名称及图标归各自权利人所有。[服务图标来源](shared/service-icon-sources.md)
+提交 [Issue](https://github.com/yunhungo/x-deepseek-quick/issues) 时，请提供版本号、平台、复现步骤与预期结果。涉及 API 时请注明接口类型，并从截图和日志中移除密钥、私人网址和会话内容。
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。第三方服务的名称及图标归各自权利人所有，详见[服务图标来源](shared/service-icon-sources.md)。
