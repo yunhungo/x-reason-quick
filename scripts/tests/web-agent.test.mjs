@@ -15,7 +15,7 @@ const server = await createServer({
 });
 after(() => server.close());
 const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/script-parser.ts');
-const { hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
+const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const { createTranscript, transcript } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
@@ -40,8 +40,11 @@ test('page scripts are parsed as bounded CSS actions without executing JavaScrip
     'page.style("svg", { fill: "vAr(--unknown)" })',
     'page.style("svg", { fill: "red; color: black" })',
     'page.hide("p } body {")',
-    'page.hide("p");'.repeat(41),
+    '// 没有样式规则',
   ]) assert.throws(() => parsePageScript(unsafe), Error, unsafe);
+  assert.throws(() => parsePageScript(code + ' '.repeat(codeLimit)), /字符/);
+  const localTheme = Array.from({ length: 48 }, (_, index) => `page.style(".panel-${index}", { color: "#eee" });`).join('\n');
+  assert.equal(parsePageScript(localTheme).length, 48);
 });
 
 test('page scope ignores URL parameters and site scope retains exact scheme, host and port', () => {

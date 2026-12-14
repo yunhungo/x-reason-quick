@@ -5,7 +5,7 @@
  */
 import { parse } from 'acorn';
 import type { Expression, PrivateIdentifier, SpreadElement } from 'acorn';
-import { codeLimit, ruleLimit, styleProperties } from './script-contract';
+import { codeLimit, styleProperties } from './script-contract';
 import type { PageRule, StyleProperty } from './script-contract';
 
 const properties = new Set<string>(styleProperties);
@@ -66,6 +66,6 @@ export function parsePageScript(code: string): PageRule[] {
     throw new Error('JavaScript 语法无效，请检查引号、逗号和括号。');
   }
   const statements = program.body.filter(({ type }) => type !== 'EmptyStatement');
-  if (!statements.length || statements.length > ruleLimit) throw new Error(`每个脚本需要 1 到 ${ruleLimit} 条规则。`);
+  if (!statements.length) throw new Error('脚本至少需要一条样式或隐藏规则。');
   return statements.map(parseRule);
 }

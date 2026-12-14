@@ -26,9 +26,17 @@ export const scriptMessageSchema = z.object({
   }),
   command: scriptCommand,
 });
+export const scriptEffectReportSchema = z.object({
+  rules: z.number().int().nonnegative(),
+  matchedRules: z.number().int().nonnegative(),
+  sampledElements: z.number().int().nonnegative(),
+  changedElements: z.number().int().nonnegative(),
+  examples: z.array(z.object({ selector: z.string(), property: z.string(), before: z.string(), after: z.string() })).max(6),
+});
+export type ScriptEffectReport = z.infer<typeof scriptEffectReportSchema>;
 export const scriptStateSchema = z.object({
   scripts: z.array(savedScriptSchema),
-  running: z.array(savedScriptSchema.pick({ id: true, name: true })),
+  running: z.array(savedScriptSchema.pick({ id: true, name: true }).extend({ report: scriptEffectReportSchema.optional() })),
 });
 export const scriptReplySchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), state: scriptStateSchema }),

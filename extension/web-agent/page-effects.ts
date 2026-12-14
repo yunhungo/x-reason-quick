@@ -4,6 +4,7 @@
  * @author yunhungo
  */
 import type { PageRule, RunningScript, ScriptEdit, ScriptScope } from './script-contract';
+import type { ScriptEffectReport } from './script-protocol';
 
 type CompiledScript = ScriptEdit & { rules: PageRule[]; replaces?: string };
 export type PageEffect =
@@ -14,9 +15,10 @@ export type PageEffect =
   | { kind: 'sync'; scripts: CompiledScript[] };
 
 // Chrome serializes this function for the isolated world.
-export function updatePageEffects(expectedURL: string, effect: PageEffect): { running: RunningScript[] } | { error: string } {
+export function updatePageEffects(expectedURL: string, effect: PageEffect):
+  { running: (RunningScript & { report?: ScriptEffectReport })[] } | { error: string } {
   if (location.href !== expectedURL) return { error: '网页已切换，请重新打开脚本管理。' };
-  type ActiveScript = Omit<CompiledScript, 'rules'> & { sheet: CSSStyleSheet; auto: boolean };
+  type ActiveScript = Omit<CompiledScript, 'rules'> & { sheet: CSSStyleSheet; auto: boolean; report?: ScriptEffectReport };
   type DocumentEffects = { active: Map<string, ActiveScript>; paused: Set<string> };
   const world = globalThis as typeof globalThis & { dsquickWebScriptEffects?: DocumentEffects };
   const matches = ({ origin, path }: ScriptScope) =>
@@ -34,12 +36,16 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
     if (next.length !== document.adoptedStyleSheets.length ||
         next.some((sheet, index) => sheet !== document.adoptedStyleSheets[index])) document.adoptedStyleSheets = next;
   }
+  function appliedSelector({ selector, hide }: PageRule) {
+    return `:is(${selector}):not([data-dsquick], [data-dsquick] *)${hide ? ':not(html, body)' : ''}`;
+  }
   function compile(script: CompiledScript) {
     if (!matches(script)) throw new Error('脚本的适用范围不包含当前页面。');
     const sheet = new CSSStyleSheet();
-    for (const { selector, styles, hide } of script.rules) {
+    for (const ruleSpec of script.rules) {
+      const { selector, styles } = ruleSpec;
       try { document.querySelector(selector); } catch { throw new Error(`无效的 CSS 选择器「${selector}」。`); }
-      sheet.insertRule(`:is(${selector}):not([data-dsquick], [data-dsquick] *)${hide ? ':not(html, body)' : ''} {}`, sheet.cssRules.length);
+      sheet.insertRule(`${appliedSelector(ruleSpec)} {}`, sheet.cssRules.length);
       const rule = sheet.cssRules[sheet.cssRules.length - 1];
       if (!(rule instanceof CSSStyleRule)) throw new Error(`无效的 CSS 选择器「${selector}」。`);
       for (const [property, value] of styles) {
@@ -48,6 +54,38 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
       }
     }
     return sheet;
+  }
+  function sample(rules: PageRule[]) {
+    let matchedRules = 0;
+    const sampled = new Set<Element>();
+    const readings: { node: Element; selector: string; property: string; before: string }[] = [];
+    for (const rule of rules) {
+      const nodes = document.querySelectorAll(appliedSelector(rule));
+      if (nodes.length) matchedRules++;
+      for (let i = 0; i < Math.min(nodes.length, 6); i++) {
+        const node = nodes[i];
+        sampled.add(node);
+        const style = getComputedStyle(node);
+        for (const [property] of rule.styles) {
+          readings.push({ node, selector: rule.selector, property, before: style.getPropertyValue(property).slice(0, 120) });
+        }
+      }
+    }
+    return () => {
+      const changed = new Set<Element>();
+      const examples: ScriptEffectReport['examples'] = [];
+      const computed = new Map<Element, CSSStyleDeclaration>();
+      for (const { node, selector, property, before } of readings) {
+        if (!node.isConnected) continue;
+        const style = computed.get(node) ?? getComputedStyle(node);
+        computed.set(node, style);
+        const after = style.getPropertyValue(property).slice(0, 120);
+        if (before === after) continue;
+        changed.add(node);
+        if (examples.length < 6) examples.push({ selector, property, before, after });
+      }
+      return { rules: rules.length, matchedRules, sampledElements: sampled.size, changedElements: changed.size, examples };
+    };
   }
 
   let state = world.dsquickWebScriptEffects;
@@ -82,8 +120,10 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
 
   try {
     const previousSheets = managedSheets(state);
+    let readReport: (() => ScriptEffectReport) | undefined;
     if (effect.kind === 'validate') compile(effect.script);
     if (effect.kind === 'run') {
+      readReport = sample(effect.script.rules);
       state = installState();
       apply(state.active, effect.script, false);
       state.paused.delete(effect.script.id);
@@ -118,8 +158,13 @@ export function updatePageEffects(expectedURL: string, effect: PageEffect): { ru
       }
     }
     if (state && effect.kind !== 'status' && effect.kind !== 'validate') render(state, previousSheets);
+    if (readReport && effect.kind === 'run') {
+      const active = state?.active.get(effect.script.id);
+      if (active) active.report = readReport();
+    }
     const sheets = new Set(document.adoptedStyleSheets);
-    return { running: [...state?.active.values() ?? []].flatMap(({ id, name, sheet }) => sheets.has(sheet) ? [{ id, name }] : []) };
+    return { running: [...state?.active.values() ?? []].flatMap(({ id, name, sheet, report }) =>
+      sheets.has(sheet) ? [{ id, name, report }] : []) };
   } catch (error) {
     return { error: error instanceof Error ? error.message : '无法应用网页脚本。' };
   }

@@ -9,7 +9,6 @@ import { z } from 'zod';
 export const scriptStorageKey = 'dsquick:webScripts:v1';
 export const scriptLimit = 100;
 export const codeLimit = 8000;
-export const ruleLimit = 40;
 export const styleProperties = [
   'color-scheme', 'color', 'background-color', 'border-color', 'border-top-color',
   'border-right-color', 'border-bottom-color', 'border-left-color', 'outline-color',
