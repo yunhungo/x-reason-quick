@@ -1,11 +1,11 @@
 {
-  "name": "deepseek-glass",
+  "name": "reason-quick",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/yunhungo/x-deepseek-quick.git"
+    "url": "git+https://github.com/yunhungo/x-reason-quick.git"
   },
   "engines": {
     "node": "^20.19.0 || >=22.12.0"

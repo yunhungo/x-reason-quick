@@ -2,16 +2,16 @@
 # @description 配置桌面应用的原生依赖及构建选项
 # @author yunhungo
 [package]
-name = "deepseek-glass"
-version = "0.1.0"
-description = "Frosted launcher for the DeepSeek web chat on macOS and Linux"
-authors = ["DeepSeek Glass"]
+name = "reason-quick"
+version = "0.1.1"
+description = "Desktop chat for web-based AI services and custom APIs"
+authors = ["ReasonQuick"]
 license = "MIT"
-repository = "https://github.com/yunhungo/x-deepseek-quick"
+repository = "https://github.com/yunhungo/x-reason-quick"
 edition = "2024"
 
 [lib]
-name = "deepseek_glass_lib"
+name = "reason_quick_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]

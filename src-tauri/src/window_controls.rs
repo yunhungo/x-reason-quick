@@ -29,7 +29,7 @@ pub fn install(app: &AppHandle, main: &WebviewWindow) -> tauri::Result<()> {
     let controls =
         WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("window-controls.html".into()))
             .parent(main)?
-            .title("DSQuick 窗口控制")
+            .title("ReasonQuick 窗口控制")
             .inner_size(HANDLE_SIZE.width, HANDLE_SIZE.height)
             .decorations(false)
             .resizable(false)

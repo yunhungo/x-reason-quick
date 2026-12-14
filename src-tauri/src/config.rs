@@ -106,14 +106,11 @@ impl Settings {
                 .and_then(|_| std::fs::write(&path, include_str!("../launcher.json")))
             {
                 Ok(()) => {
-                    eprintln!(
-                        "DeepSeek Glass: wrote default settings to {}",
-                        path.display()
-                    );
+                    eprintln!("ReasonQuick: wrote default settings to {}", path.display());
                 }
                 Err(error) => {
                     eprintln!(
-                        "DeepSeek Glass: could not write {} ({error}). Using built-in settings.",
+                        "ReasonQuick: could not write {} ({error}). Using built-in settings.",
                         path.display()
                     );
                 }
@@ -201,7 +198,7 @@ fn read_or_builtin(path: &Path) -> Settings {
             Ok(settings) => settings,
             Err(error) => {
                 eprintln!(
-                    "DeepSeek Glass: {} is invalid ({error}). Using built-in settings.",
+                    "ReasonQuick: {} is invalid ({error}). Using built-in settings.",
                     path.display()
                 );
                 Settings::builtin()
@@ -209,7 +206,7 @@ fn read_or_builtin(path: &Path) -> Settings {
         },
         Err(error) => {
             eprintln!(
-                "DeepSeek Glass: could not read {} ({error}). Using built-in settings.",
+                "ReasonQuick: could not read {} ({error}). Using built-in settings.",
                 path.display()
             );
             Settings::builtin()

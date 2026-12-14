@@ -174,7 +174,7 @@ fn local_window(app: &AppHandle, picker: bool) -> tauri::Result<WebviewWindow> {
     .title(if picker {
         "切换服务"
     } else {
-        "DSQuick 设置"
+        "ReasonQuick 设置"
     })
     .center()
     .on_navigation(move |url| local_navigation(&handle, url))
@@ -215,10 +215,10 @@ fn local_window(app: &AppHandle, picker: bool) -> tauri::Result<WebviewWindow> {
         let handle = window.clone();
         window.run_on_main_thread(move || {
             if picker && let Err(error) = crate::configure_macos_window(&handle) {
-                eprintln!("DSQuick: 无法设置选择器圆角 ({error})");
+                eprintln!("ReasonQuick: 无法设置选择器圆角 ({error})");
             }
             if let Err(error) = crate::macos_glass::apply(&handle) {
-                eprintln!("DSQuick: 无法设置 {label} 窗口模糊 ({error})");
+                eprintln!("ReasonQuick: 无法设置 {label} 窗口模糊 ({error})");
             }
         })?;
     }
@@ -346,7 +346,7 @@ pub fn finish_keyboard_cycle(app: &AppHandle) {
         .take();
     if let Some(id) = current {
         if let Err(error) = select(app, &id) {
-            eprintln!("DSQuick: {error}");
+            eprintln!("ReasonQuick: {error}");
         }
     }
 }
@@ -389,7 +389,7 @@ pub fn on_menu(app: &AppHandle, event: MenuEvent) {
         _ => return,
     };
     if let Err(error) = result {
-        eprintln!("DSQuick: {error}");
+        eprintln!("ReasonQuick: {error}");
     }
 }
 

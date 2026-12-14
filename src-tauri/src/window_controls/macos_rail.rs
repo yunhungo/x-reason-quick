@@ -187,8 +187,8 @@ unsafe fn add_tracking(rail: &AnyObject) -> tauri::Result<()> {
 
 fn rail_class() -> &'static AnyClass {
     RAIL_CLASS.get_or_init(|| {
-        let mut builder = ClassBuilder::new(c"DSQuickWindowControlRail", class!(NSView))
-            .expect("unique DSQuick window control class");
+        let mut builder = ClassBuilder::new(c"ReasonQuickWindowControlRail", class!(NSView))
+            .expect("unique ReasonQuick window control class");
         // SAFETY: all implementations have the selector's AppKit method signature.
         unsafe {
             builder.add_method(sel!(tag), rail_tag as extern "C" fn(_, _) -> _);
@@ -300,7 +300,7 @@ extern "C" fn show_settings(rail: &AnyObject, _: Sel, _: *mut AnyObject) {
     if let Some(app) = APP.get() {
         display_menu(rail, false);
         if let Err(error) = service_menu::show_settings(app) {
-            eprintln!("DSQuick: 无法打开设置 ({error})");
+            eprintln!("ReasonQuick: 无法打开设置 ({error})");
         }
     }
 }
@@ -309,6 +309,6 @@ extern "C" fn toggle_pin(_: &AnyObject, _: Sel, _: *mut AnyObject) {
     if let Some(app) = APP.get()
         && let Err(error) = window_controls::toggle(app)
     {
-        eprintln!("DSQuick: 无法更改窗口置顶 ({error})");
+        eprintln!("ReasonQuick: 无法更改窗口置顶 ({error})");
     }
 }

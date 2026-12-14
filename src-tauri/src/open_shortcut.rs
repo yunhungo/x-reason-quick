@@ -44,7 +44,7 @@ impl WindowAction {
             Self::Visibility => toggle_main_window(app),
             Self::Pin => {
                 if let Err(error) = window_controls::toggle(app) {
-                    eprintln!("DSQuick: 无法更改窗口置顶 ({error})");
+                    eprintln!("ReasonQuick: 无法更改窗口置顶 ({error})");
                 }
             }
         }
@@ -79,7 +79,7 @@ fn toggle_main_window(app: &AppHandle) {
         && window.is_focused().unwrap_or(false)
     {
         if let Err(error) = crate::hide_main(&window) {
-            eprintln!("DSQuick: 无法隐藏主窗口 ({error})");
+            eprintln!("ReasonQuick: 无法隐藏主窗口 ({error})");
         }
     } else {
         reveal(app);
@@ -94,7 +94,7 @@ pub fn install(app: &AppHandle) {
             continue;
         }
         if let Err(error) = register_available(app, &shortcut, action) {
-            eprintln!("DSQuick: 无法注册窗口快捷键 ({error})");
+            eprintln!("ReasonQuick: 无法注册窗口快捷键 ({error})");
         }
     }
 }

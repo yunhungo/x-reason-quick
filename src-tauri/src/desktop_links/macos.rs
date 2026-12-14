@@ -107,7 +107,7 @@ impl DesktopLinks {
         unsafe {
             let handler: Retained<LinkClickHandler> = objc2::msg_send![super(handler), init];
             let world =
-                WKContentWorld::worldWithName(ns_string!("DSQuickDesktopLinks"), config.mtm());
+                WKContentWorld::worldWithName(ns_string!("ReasonQuickDesktopLinks"), config.mtm());
             let controller = config.userContentController();
             controller.addScriptMessageHandler_contentWorld_name(
                 ProtocolObject::from_ref(&*handler),
@@ -129,7 +129,7 @@ impl DesktopLinks {
 
 fn open_in_background(url: &Url) {
     let Some(native_url) = NSURL::URLWithString(&NSString::from_str(url.as_str())) else {
-        eprintln!("DSQuick: 无法在后台打开外链");
+        eprintln!("ReasonQuick: 无法在后台打开外链");
         return;
     };
     let workspace = NSWorkspace::sharedWorkspace();
@@ -187,7 +187,7 @@ fn request_background_open(workspace: &NSWorkspace, url: &NSURL) {
     configuration.setActivates(false);
     let completion = RcBlock::new(|app: *mut NSRunningApplication, error: *mut NSError| {
         if app.is_null() || !error.is_null() {
-            eprintln!("DSQuick: 无法在后台打开默认浏览器");
+            eprintln!("ReasonQuick: 无法在后台打开默认浏览器");
         }
     });
     workspace.openURL_configuration_completionHandler(url, &configuration, Some(&completion));

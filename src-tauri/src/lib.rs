@@ -1,7 +1,7 @@
 // @created 2026-11-03
 // @description 组装桌面窗口、磨砂材质与链接处理
 // @author yunhungo
-//! DeepSeek Glass — a native window around the public DeepSeek chat page.
+//! ReasonQuick — desktop chat for AI websites and custom APIs.
 //!
 //! The webview loads `https://chat.deepseek.com/` (or the URL in launcher.json).
 //! Window material, transparency, and the title bar live in `tauri.conf.json`.
@@ -122,7 +122,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("failed to build DeepSeek Glass")
+        .expect("failed to build ReasonQuick")
         .run(on_run_event);
 }
 
@@ -258,7 +258,7 @@ fn open_main(app: &AppHandle, settings: &Settings) -> Result<(), Box<dyn std::er
     let _ = hide_instead_of_close;
 
     eprintln!(
-        "DeepSeek Glass: chat {} | glass {}",
+        "ReasonQuick: chat {} | glass {}",
         settings.chat_url,
         if settings.glass_applies() {
             "on"
@@ -267,7 +267,7 @@ fn open_main(app: &AppHandle, settings: &Settings) -> Result<(), Box<dyn std::er
         }
     );
     if let Err(error) = window_controls::install(app, &window) {
-        eprintln!("DSQuick: 无法显示贴边菜单 ({error})");
+        eprintln!("ReasonQuick: 无法显示贴边菜单 ({error})");
     }
     Ok(())
 }
@@ -293,7 +293,7 @@ fn webkit_user_agent_suffix() -> String {
             .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
             .then_some(version)
     });
-    let app = concat!("DSQuick/", env!("CARGO_PKG_VERSION"));
+    let app = concat!("ReasonQuick/", env!("CARGO_PKG_VERSION"));
     match version {
         Some(version) => format!("{app} Version/{version} Safari"),
         None => format!("{app} Safari"),

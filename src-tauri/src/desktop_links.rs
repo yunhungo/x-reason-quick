@@ -114,7 +114,7 @@ impl DesktopLinks {
 
 fn open_in_foreground(url: &Url) {
     if open::that_detached(url.as_str()).is_err() {
-        eprintln!("DSQuick: 无法打开默认浏览器");
+        eprintln!("ReasonQuick: 无法打开默认浏览器");
     }
 }
 

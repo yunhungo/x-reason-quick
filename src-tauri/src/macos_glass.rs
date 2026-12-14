@@ -47,7 +47,7 @@ pub fn apply(window: &WebviewWindow) -> tauri::Result<()> {
             positioned: -1_isize, relativeTo: std::ptr::null::<AnyObject>()];
         // The content view now retains the effect. It resizes and updates with
         // AppKit; there is no timer and no dependence on the website's DOM.
-        eprintln!("DSQuick: native backdrop with conservative tint removal enabled");
+        eprintln!("ReasonQuick: native backdrop with conservative tint removal enabled");
     }
     Ok(())
 }
@@ -55,8 +55,8 @@ pub fn apply(window: &WebviewWindow) -> tauri::Result<()> {
 fn effect_class() -> &'static AnyClass {
     EFFECT_CLASS.get_or_init(|| {
         let mut builder =
-            ClassBuilder::new(c"DSQuickGaussianEffectView", class!(NSVisualEffectView))
-                .expect("unique DSQuick visual effect class");
+            ClassBuilder::new(c"ReasonQuickGaussianEffectView", class!(NSVisualEffectView))
+                .expect("unique ReasonQuick visual effect class");
         // SAFETY: the callback matches NSObject's void updateLayer signature.
         unsafe {
             builder.add_method(sel!(updateLayer), update_layer as extern "C" fn(_, _));
@@ -99,13 +99,13 @@ extern "C" fn update_layer(view: &AnyObject, _: Sel) {
             static FALLBACK_REPORTED: std::sync::atomic::AtomicBool =
                 std::sync::atomic::AtomicBool::new(false);
             if !FALLBACK_REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                eprintln!("DSQuick: material layout not recognized; preserving system tint");
+                eprintln!("ReasonQuick: material layout not recognized; preserving system tint");
             }
             return;
         }
         static REPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
         if !REPORTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            eprintln!("DSQuick: Gaussian backdrop recognized; removing material tint only");
+            eprintln!("ReasonQuick: Gaussian backdrop recognized; removing material tint only");
         }
         for (layer, (filters, names)) in layers.into_iter().zip(descriptions) {
             let _: () = msg_send![layer, setBackgroundColor: std::ptr::null::<CGColor>()];

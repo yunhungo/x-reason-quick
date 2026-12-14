@@ -477,7 +477,7 @@ impl Sessions {
         if let Err(error) = self.update(|preferences| {
             preferences.routes.insert(active, url.into());
         }) {
-            eprintln!("DSQuick: 无法保存服务链接 ({error})");
+            eprintln!("ReasonQuick: 无法保存服务链接 ({error})");
         }
     }
 

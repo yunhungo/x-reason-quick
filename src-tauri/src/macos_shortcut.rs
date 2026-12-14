@@ -171,7 +171,7 @@ pub fn install(app: &AppHandle) {
             Err(error) => {
                 held.set(None);
                 cancel_keyboard_cycle(&app);
-                eprintln!("DSQuick: 无法打开服务选择器 ({error})");
+                eprintln!("ReasonQuick: 无法打开服务选择器 ({error})");
             }
         }
         null_mut()

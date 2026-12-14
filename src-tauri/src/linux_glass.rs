@@ -1,3 +1,6 @@
+// @created 2026-11-03
+// @description 为 Linux 窗口应用透明材质与合成器模糊提示
+// @author yunhungo
 //! Linux window material.
 //!
 //! macOS vibrancy (`NSVisualEffectView` / `hudWindow`) and Windows Mica have no
@@ -22,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::prelude::*;
 
-const STYLE_MARK: &str = "deepseek-glass-styled";
+const STYLE_MARK: &str = "reason-quick-styled";
 
 /// Header bar is a dark translucent sheet. Everything else in this window is
 /// cleared so the page and the compositor show through. Selectors are the
@@ -58,7 +61,7 @@ pub fn apply(window: &tauri::WebviewWindow) {
     let gtk_window = match window.gtk_window() {
         Ok(gtk_window) => gtk_window,
         Err(error) => {
-            eprintln!("DeepSeek Glass: Linux glass skipped ({error}).");
+            eprintln!("ReasonQuick: Linux glass skipped ({error}).");
             return;
         }
     };
@@ -72,7 +75,7 @@ pub fn apply(window: &tauri::WebviewWindow) {
 
     let provider = gtk::CssProvider::new();
     if let Err(error) = provider.load_from_data(WINDOW_CSS.as_bytes()) {
-        eprintln!("DeepSeek Glass: Linux window CSS was rejected ({error}).");
+        eprintln!("ReasonQuick: Linux window CSS was rejected ({error}).");
     } else {
         style_tree(gtk_window.upcast_ref(), &provider);
         let provider_for_map = provider.clone();
@@ -122,11 +125,11 @@ fn log_session(window: &gtk::ApplicationWindow) {
         .unwrap_or_else(|| "app.deepseekglass.launcher".into());
 
     eprintln!(
-        "DeepSeek Glass: Linux session hint {hint}, GDK backend {backend:?}, app id {app_id}. The window is transparent. hudWindow / mica / acrylic are not applied on Linux."
+        "ReasonQuick: Linux session hint {hint}, GDK backend {backend:?}, app id {app_id}. The window is transparent. hudWindow / mica / acrylic are not applied on Linux."
     );
     if backend.is_wayland() {
         eprintln!(
-            "DeepSeek Glass: Wayland has no GTK blur-behind API. Blur needs the compositor (Hyprland window rule on app id {app_id}, KWin blur for XWayland, or a picom-style compositor). Mutter can show the wallpaper through the window and does not blur per window."
+            "ReasonQuick: Wayland has no GTK blur-behind API. Blur needs the compositor (Hyprland window rule on app id {app_id}, KWin blur for XWayland, or a picom-style compositor). Mutter can show the wallpaper through the window and does not blur per window."
         );
     }
 }
@@ -140,13 +143,13 @@ fn apply_blur_hint(window: &gtk::ApplicationWindow) {
     window.realize();
     let Some(gdk_window) = window.window() else {
         if !LOGGED.swap(true, Ordering::SeqCst) {
-            eprintln!("DeepSeek Glass: X11 window has no GDK surface yet; blur hint skipped.");
+            eprintln!("ReasonQuick: X11 window has no GDK surface yet; blur hint skipped.");
         }
         return;
     };
     let Ok(x11_window) = gdk_window.downcast::<gdkx11::X11Window>() else {
         if !LOGGED.swap(true, Ordering::SeqCst) {
-            eprintln!("DeepSeek Glass: GDK surface is not X11; blur hint skipped.");
+            eprintln!("ReasonQuick: GDK surface is not X11; blur hint skipped.");
         }
         return;
     };
@@ -156,14 +159,14 @@ fn apply_blur_hint(window: &gtk::ApplicationWindow) {
         Ok(()) => {
             if !LOGGED.swap(true, Ordering::SeqCst) {
                 eprintln!(
-                    "DeepSeek Glass: set _KDE_NET_WM_BLUR_BEHIND_REGION on {xid:#x} (whole window). KWin blurs that region. picom blurs ARGB windows when blur-background is on and ignores this hint. xfwm composites transparency and does not blur."
+                    "ReasonQuick: set _KDE_NET_WM_BLUR_BEHIND_REGION on {xid:#x} (whole window). KWin blurs that region. picom blurs ARGB windows when blur-background is on and ignores this hint. xfwm composites transparency and does not blur."
                 );
             }
         }
         Err(error) => {
             if !LOGGED.swap(true, Ordering::SeqCst) {
                 eprintln!(
-                    "DeepSeek Glass: could not set the KWin blur property ({error}). The window stays transparent."
+                    "ReasonQuick: could not set the KWin blur property ({error}). The window stays transparent."
                 );
             }
         }
