@@ -28,6 +28,7 @@ const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/
 const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
 const { modelWindow, compactContext } = await server.ssrLoadModule('/extension/workspace/context-budget.ts');
 const { querySnapshot } = await server.ssrLoadModule('/extension/web-agent/page-query.ts');
+const { composerKeys, rememberChoice, readChoice } = await server.ssrLoadModule('/extension/workspace/composer-preferences.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
@@ -709,4 +710,17 @@ test('local JS projects only requested fields, bounds work, and has no host or D
   assert(querySnapshot('return page.elements', large).error);
   assert(querySnapshot('return page.elements.map(x=>page.elements.map(y=>y.name))', large).error);
   assert.equal(JSON.stringify(data), copy);
+});
+
+test('agent and search choices follow each profile, thinking follows the model', () => {
+  const keys = (id, model) => composerKeys(id, { provider: 'custom', model });
+  const first = keys('p1', 'm1');
+  rememberChoice(first.agent, true);
+  rememberChoice(first.search, false);
+  rememberChoice(first.effort, 'high');
+  assert.equal(readChoice(keys('p1', 'm2').search), 'false');
+  assert.equal(readChoice(keys('p1', 'm2').agent), 'true');
+  assert.equal(readChoice(keys('p1', 'm1').effort), 'high');
+  assert.notEqual(readChoice(keys('p1', 'm2').effort), 'high');
+  assert.notEqual(readChoice(keys('p2', 'm1').agent), 'true');
 });

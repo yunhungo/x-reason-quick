@@ -9,11 +9,12 @@ import { useChat } from '@ai-sdk/react';
 import { isToolUIPart, lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
+import { useComposerPreferences } from '@/extension/workspace/composer-preferences';
 import { createTransport } from '@/extension/workspace/agent';
 import type { WorkspaceMessage } from '@/extension/workspace/agent';
 import { supportsFastMode, supportsWebSearch, thinkingLevels } from '@/extension/workspace/config';
 import { supportsPageSelection } from '@/extension/workspace/provider-capabilities';
-import type { Connection, ServiceTier, ThinkingLevel } from '@/extension/workspace/config';
+import type { Connection, ServiceTier } from '@/extension/workspace/config';
 import type { DiscoveredModel } from '@/extension/model-catalog.js';
 import { messageQuotesSchema, saveHistory } from '@/extension/workspace/conversation-history';
 import type { HistoryRecord, MessageQuote } from '@/extension/workspace/conversation-history';
@@ -100,13 +101,16 @@ const attachments = new LocalAttachments([images, documents]);
 
 export default function Conversation({ id, entry, connection, preferred, profile, connected, source, pageBound, toolbarActions, history, historyError,
   initialDraft, onDraftChange, onModelChange, onOpenSettings, onNew, onSelect, onDelete }: Props) {
-  const [chosenEffort, setEffort] = useState<ThinkingLevel>(entry?.effort ?? 'off');
+  const { effort: chosenEffort, setEffort, search: searchEnabled, setSearch: setSearchEnabled, agent, setAgent } =
+    useComposerPreferences(profile.id, connection, entry);
   const [chosenTier, setServiceTier] = useState<ServiceTier>(entry?.serviceTier ?? 'auto');
-  const [searchEnabled, setSearchEnabled] = useState(entry?.webSearch ?? true);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [agentSource, setAgentSource] = useState<PageSource | null>(() => initialDraft?.scriptReference ? source : null);
+  const [agentSource, setAgentSource] = useState<PageSource | null | undefined>(() =>
+    agent || initialDraft?.scriptReference ? source ?? undefined : null);
+  // Bind the restored preference once, even if the source grant arrives after the panel mounts.
+  if (agentSource === undefined && source) setAgentSource(source);
   const [scriptReference, setScriptReference] = useState(initialDraft?.scriptReference);
   const [screenshotAccess, setScreenshotAccess] = useState<ScreenshotAccessPrompt | null>(null);
   const pageTurn = useRef<PageSource | null>(null);
@@ -151,18 +155,19 @@ export default function Conversation({ id, entry, connection, preferred, profile
   const canSearch = supportsWebSearch(connection);
   const webSearch = canSearch && searchEnabled;
   const canUseWebAgent = source !== null && supportsPageSelection(connection.provider, effort);
-  const agentSelected = canUseWebAgent && samePageSite(agentSource, source);
+  const agentSelected = canUseWebAgent && samePageSite(agentSource ?? null, source);
   const useWebAgent = agentSelected && browser.mode !== 'block';
   useEffect(() => {
-    if (browser.mode === 'block' && samePageSite(agentSource, source)) setAgentSource(null);
+    if (browser.mode === 'block' && samePageSite(agentSource ?? null, source)) setAgentSource(null);
   }, [agentSource, browser.mode, source]);
   const page = source && pageURL(source.url);
   const attachedScript = useWebAgent && page && scriptReference && matchesPage(scriptReference, page) ? scriptReference : undefined;
   const removeScriptReference = useCallback(() => setScriptReference(undefined), []);
   const toggleAgent = useCallback(() => {
+    setAgent(!agentSelected);
     setAgentSource(agentSelected ? null : source);
     if (agentSelected) setScriptReference(undefined);
-  }, [source, agentSelected]);
+  }, [source, agentSelected, setAgent]);
   const selectAgentMode = useCallback(async (mode: AgentMode) => {
     if (!source) return;
     await setSiteMode(new URL(source.url).origin, mode);
@@ -320,7 +325,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
     if (enabled) transport.resetSearchCapability();
     setSearchEnabled(enabled);
     void persist(messagesForActions.current, enabled);
-  }, [persist, transport]);
+  }, [persist, transport, setSearchEnabled]);
   const openSettingsFromHistory = useCallback(() => {
     setHistoryOpen(false);
     onOpenSettings();

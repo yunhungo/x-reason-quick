@@ -3,7 +3,8 @@
  * @description 用分段按钮切换深度思考并选择模型支持的思考档位
  * @author yunhungo
  */
-import { memo, useRef } from 'react';
+import { memo } from 'react';
+import { composerKeys, readChoice, rememberChoice } from '@/extension/workspace/composer-preferences';
 import { thinkingLabel } from '@/extension/workspace/config';
 import type { Connection, ThinkingLevel } from '@/extension/workspace/config';
 import { isThinking } from '@/extension/workspace/provider-capabilities';
@@ -21,37 +22,25 @@ type Props = {
 };
 
 export const ThinkingControl = memo(function ThinkingControl({ profileId, connection, levels, effort, disabled, onChange }: Props) {
-  const remembered = useRef(new Map<string, ThinkingLevel>());
   const { provider, model } = connection;
-  const key = `dsquick:thinking:${profileId}:${provider}:${model}`;
+  const key = composerKeys(profileId, connection).lastEffort;
   const enabled = isThinking(effort);
   const available = levels.filter(isThinking);
   const label = (level: ThinkingLevel) => thinkingLabel(provider, level, model);
   const title = enabled ? `深度思考 · ${label(effort)}` : '深度思考';
   if (levels.length <= 1) return null;
 
-  function remember(level: ThinkingLevel) {
-    remembered.current.set(key, level);
-    try { localStorage.setItem(key, level); } catch { /* Keep the session preference. */ }
-  }
-
   function select(level: ThinkingLevel) {
-    if (isThinking(level)) remember(level);
+    if (isThinking(level)) rememberChoice(key, level);
     onChange(level);
   }
 
   function toggle() {
     if (enabled) {
-      remember(effort);
+      rememberChoice(key, effort);
       select(levels.includes('none') ? 'none' : 'off');
     } else {
-      let previous = remembered.current.get(key);
-      if (!previous) {
-        try {
-          const saved = localStorage.getItem(key);
-          previous = levels.find((level) => level === saved);
-        } catch { /* Storage can be unavailable. */ }
-      }
+      const previous = readChoice(key);
       const next = available.find((level) => level === previous) ??
         (available.includes('high') ? 'high' : available.includes('medium') ? 'medium' : available[0]);
       if (next) select(next);
