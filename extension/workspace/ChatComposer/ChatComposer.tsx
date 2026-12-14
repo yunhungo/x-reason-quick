@@ -4,8 +4,8 @@
  * @author yunhungo
  */
 import { ComposerPrimitive, useAui, useAuiEvent, useAuiState } from '@assistant-ui/react';
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import { memo, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import type { KeyboardEvent, Ref } from 'react';
 import type { Draft } from '@/extension/workspace/Workspace/Workspace';
 import type { Connection, ServiceTier, ThinkingLevel } from '@/extension/workspace/config';
 import type { DiscoveredModel } from '@/extension/model-catalog.js';
@@ -23,6 +23,7 @@ import type { StreamSpeed } from '@/extension/workspace/stream-speed';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
 import type { MessageQuote } from '@/extension/workspace/conversation-history';
 import type { ScriptReference } from '@/extension/web-agent/script-contract';
+import { scriptMention, scriptMime } from '@/extension/workspace/WebScriptsDialog/script-reference';
 import { ComposerQuotes } from './ComposerQuotes';
 import './ChatComposer.scss';
 
@@ -57,6 +58,8 @@ type Props = {
   quotes: ComposerQuote[];
   onRemoveQuote: (id: string) => void;
   onJumpQuote?: (quote: MessageQuote) => void;
+  scripts: ScriptReference[];
+  onAttachScript: (script: ScriptReference) => void;
   scriptReference?: ScriptReference;
   onRemoveScriptReference: () => void;
   inputRef: Ref<HTMLTextAreaElement>;
@@ -71,7 +74,7 @@ type Props = {
 export const ChatComposer = memo(function ChatComposer({ profileId, profileName, connection, preferred, catalog, levels, effort, connected, locked, running, initialDraft, onDraftChange, toolbarActions,
   canSearch, webSearch, onSearchChange, onSettings, onModelChange, onEffortChange, canAccelerate, serviceTier, onServiceTierChange,
   sessionUsage, contextUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef, onPausePageTask,
-  agentBound, agentHost, agentEnabled, agentSupported, agentMode, onAgentMode, onAgentToggle, scriptReference, onRemoveScriptReference }: Props) {
+  agentBound, agentHost, agentEnabled, agentSupported, agentMode, onAgentMode, onAgentToggle, scripts, onAttachScript, scriptReference, onRemoveScriptReference }: Props) {
   const aui = useAui();
   const singleModelInHeader = toolbarActions && connected && !canAccelerate && profileName === connection.model &&
     preferred.model === connection.model && catalog.every(({ id }) => id === connection.model);
@@ -110,8 +113,66 @@ export const ChatComposer = memo(function ChatComposer({ profileId, profileName,
     return () => { delete slot.attachCapture; };
   }, [aui, toolbarActions]);
 
+  const listId = useId();
+  const [mention, setMention] = useState<ReturnType<typeof scriptMention>>();
+  const [active, setActive] = useState(0);
+  const options = mention && !locked ? scripts.filter(({ name }) => name.toLowerCase().includes(mention.query)) : [];
+  const selected = Math.min(active, options.length - 1);
+  useLayoutEffect(() => {
+    if (selected >= 0) document.getElementById(listId + selected)?.scrollIntoView({ block: 'nearest' });
+  }, [selected, listId]);
+  function updateMention(field: HTMLTextAreaElement) {
+    setMention(scripts.length && field.selectionStart === field.selectionEnd
+      ? scriptMention(field.value, field.selectionStart) : undefined);
+    setActive(0);
+  }
+  function choose(script: ScriptReference) {
+    if (!mention) return;
+    const { from, to } = mention;
+    aui.composer().setText(text.slice(0, from) + text.slice(to));
+    setMention(undefined);
+    onAttachScript(script);
+    requestAnimationFrame(() => {
+      const field = document.activeElement;
+      if (field instanceof HTMLTextAreaElement && field.closest('.chat-composer')) field.setSelectionRange(from, from);
+    });
+  }
+  function navigate(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (selected < 0 || event.nativeEvent.isComposing || event.keyCode === 229 ||
+        event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!['ArrowUp', 'ArrowDown', 'Enter', 'Escape'].includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === 'Escape') setMention(undefined);
+    else if (event.key === 'Enter') choose(options[selected]);
+    else setActive((selected + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length);
+  }
+
   return (
-    <ComposerPrimitive.Root className='chat-composer'>
+    <ComposerPrimitive.Root className='chat-composer'
+      onDragOverCapture={(event) => {
+        if (!event.dataTransfer.types.includes(scriptMime)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = scripts.length ? 'copy' : 'none';
+      }}
+      onDropCapture={(event) => {
+        if (!event.dataTransfer.types.includes(scriptMime)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const id = event.dataTransfer.getData(scriptMime);
+        const script = scripts.find((entry) => entry.id === id);
+        setMention(undefined);
+        if (script) onAttachScript(script);
+        else setAttachmentError('当前无法引用这个网页脚本。');
+      }}>
+      {selected >= 0 && <div className='composer-scripts' role='listbox' id={listId} aria-label='引用网页脚本'>
+        {options.map((script, index) => <button key={script.id} id={listId + index} type='button' role='option'
+          aria-selected={selected === index} tabIndex={-1} onMouseDown={(event) => event.preventDefault()}
+          onClick={() => choose(script)}>
+          <WorkspaceIcon name='script' /><span>{script.name}</span>
+        </button>)}
+      </div>}
       <div className='chat-files composer-attachments'>
         <ComposerPrimitive.Attachments>{() => <ChatAttachment removable />}</ComposerPrimitive.Attachments>
       </div>
@@ -123,7 +184,11 @@ export const ChatComposer = memo(function ChatComposer({ profileId, profileName,
       </div>}
       <ComposerPrimitive.Input asChild aria-label='消息' placeholder={quotes.length ? '针对引用内容提问…' : '输入消息…'}
         unstable_insertNewlineOnTouchEnter addAttachmentOnPaste={!locked}>
-        <textarea ref={inputRef} rows={1} />
+        <textarea ref={inputRef} rows={1} aria-autocomplete='list' aria-controls={selected < 0 ? undefined : listId}
+          aria-activedescendant={selected < 0 ? undefined : listId + selected}
+          onInput={(event) => updateMention(event.currentTarget)}
+          onSelect={(event) => updateMention(event.currentTarget)}
+          onBlur={() => setMention(undefined)} onKeyDownCapture={navigate} />
       </ComposerPrimitive.Input>
       <div className='composer-toolbar'>
         <ComposerPrimitive.AddAttachment multiple className='icon-control quiet-control' aria-label='添加文件' title='添加文件' disabled={locked}>

@@ -28,6 +28,7 @@ const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/
 const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
 const { modelWindow, compactContext } = await server.ssrLoadModule('/extension/workspace/context-budget.ts');
 const { querySnapshot } = await server.ssrLoadModule('/extension/web-agent/page-query.ts');
+const { scriptMention } = await server.ssrLoadModule('/extension/workspace/WebScriptsDialog/script-reference.ts');
 const { composerKeys, rememberChoice, readChoice } = await server.ssrLoadModule('/extension/workspace/composer-preferences.ts');
 const { scriptOutcome } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
@@ -146,11 +147,12 @@ test('each script decision has a single direct action and no nested editor, disc
   assert.equal(run.match(/<button\b/g).length, 2);
   pending.shift();
   const save = render();
-  assert.match(save, /保存脚本「夜间阅读」.*仅本页.*跳过.*>保存</s);
+  assert.match(save, /保存脚本「夜间阅读」.*跳过.*>保存</s);
   assert.doesNotMatch(save, /example\.org|允许运行|查看代码|aria-expanded|<form/);
   assert.equal(save.match(/<button\b/g).length, 2);
   draft.path = null;
-  assert.match(render(), /整个网站/);
+  assert.doesNotMatch(render(), /整个网站|仅本页|适用范围/);
+  assert.doesNotMatch(save, /整个网站|仅本页|适用范围/);
 });
 
 test('a paused task without a warning is a single floating action', () => {
@@ -711,6 +713,27 @@ test('an unsaved draft can be revised without creating a saved base or granting 
   assert.equal(scriptOutcome({ role: 'assistant', parts: [{ ...part, type: 'tool-savePageScript', output: { status: 'skipped' } }] }), 'declined');
   const other = createPageTools({ ...source, url: 'https://other.org/text' }, null, false, { drafts });
   assert((await other.revisePageScript.execute({ scriptId: draft.id, name: '第三次', code }, {})).error);
+});
+
+test('script mention replaces only the text at the caret, not addresses or previous content', () => {
+  assert.deepEqual(scriptMention('检查 @夜间 后续', 6), { from: 3, to: 6, query: '夜间' });
+  assert.deepEqual(scriptMention('用@JS', 4), { from: 1, to: 4, query: 'js' });
+  assert.equal(scriptMention('me@example', 10), undefined);
+  assert.equal(scriptMention('上一行@内容\n新行', 9), undefined);
+});
+
+test('only an explicitly referenced script ID and name are sent, and prior screenshots do not cross turns', () => {
+  const reference = { id: crypto.randomUUID(), name: '夜间阅读', path: null, origin: 'https://example.com' };
+  const options = { connection: { provider: 'custom', model: 'test' }, effort: 'off', useWebAgent: true,
+    source: { url: reference.origin + '/' } };
+  const messages = [{ id: 'a', role: 'assistant', parts: [{ type: 'tool-capturePageScreenshot',
+    state: 'output-available', output: { image: 'data:image/png;base64,invalid' } }] },
+    { id: 'b', role: 'user', metadata: { scriptReference: reference }, parts: [{ type: 'text', text: '运行情况' }] }];
+  const sent = JSON.stringify(transportMessages(messages, options, false));
+  assert.match(sent, /夜间阅读/);
+  assert(sent.includes(reference.id));
+  assert.doesNotMatch(sent, /base64|example.com/);
+  assert(!JSON.stringify(transportMessages(messages, { ...options, useWebAgent: false }, false)).includes(reference.id));
 });
 
 test('compact requests start exactly at 90%, retaining the current tool exchange and the user-visible history', () => {

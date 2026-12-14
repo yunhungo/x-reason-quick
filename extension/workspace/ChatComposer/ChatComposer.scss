@@ -4,6 +4,7 @@
  * @author yunhungo
  */
 .chat-composer {
+  position: relative;
   display: grid;
   max-inline-size: var(--reading-width);
   min-inline-size: 0;
@@ -84,4 +85,35 @@
 }
 @media (max-width: 335px) {
   .composer-toolbar { --composer-control: 26px; --composer-control-gap: 1px; }
+}
+
+.composer-scripts {
+  position: absolute;
+  inset: auto 0 calc(100% + 8px);
+  z-index: 2;
+  padding: 5px;
+  max-block-size: min(36dvh, 242px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--popover, var(--canvas));
+  box-shadow: var(--shadow);
+  button {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    justify-content: flex-start;
+    inline-size: 100%;
+    border: 0;
+    padding: 8px 10px;
+    border-radius: 9px;
+    font-size: 13px;
+    background: transparent;
+    color: var(--ink);
+    &[aria-selected='true'] { background: var(--selected); color: var(--accent-text); }
+    &:hover { background: var(--hover); }
+  }
+  span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .workspace-icon { inline-size: 16px; block-size: 16px; flex: none; }
 }

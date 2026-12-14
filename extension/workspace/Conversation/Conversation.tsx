@@ -43,7 +43,7 @@ import type { ModelPricing } from '@/extension/workspace/pricing';
 import { createTranscript, outgoingParts, proposedPageScripts, retryQuestionMessages, toThreadMessage, transcript } from '@/extension/workspace/chat-transcript';
 import { modelWindow } from '@/extension/workspace/context-budget';
 import type { ContextUsage } from '@/extension/workspace/context-budget';
-import { lastUserIndex } from '@/extension/workspace/request-context';
+import { contextMessages, lastUserIndex } from '@/extension/workspace/request-context';
 import { appendQuote, maxQuotes } from '@/extension/workspace/quote-reply';
 import type { ComposerQuote } from '@/extension/workspace/quote-reply';
 import { clearQuoteJumpHighlight, jumpToQuotedSource } from '@/extension/workspace/quote-jump';
@@ -415,10 +415,30 @@ export default function Conversation({ id, entry, connection, preferred, profile
     onCancel: chat.stop,
     adapters,
   });
-  function optimizeScript(script: SavedScript) {
-    if (!source || !canUseWebAgent || browser.mode === 'block' || !connected || locked) return;
+  const canReference = canUseWebAgent && browser.mode !== 'block' && connected && !locked && scripts.controls.ready;
+  const references = useMemo(() => {
+    if (!canReference || !scripts.url) return [];
+    const entries = new Map<string, ScriptReference>();
+    const saved = scripts.controls.scripts;
+    for (const script of saved) entries.set(script.id, scriptReferenceSchema.parse(script));
+    for (const message of contextMessages(chat.messages).slice().reverse()) {
+      if (message.role !== 'assistant') continue;
+      for (const draft of message.metadata?.pageScripts ?? proposedPageScripts(message.parts)) {
+        if (matchesPage(draft, scripts.url) && !entries.has(draft.id) &&
+          !saved.some((row) => row.id === draft.base?.id && row.code === draft.code))
+          entries.set(draft.id, scriptReferenceSchema.parse(draft));
+      }
+    }
+    return [...entries.values()];
+  }, [canReference, scripts.url, scripts.controls.scripts, chat.messages]);
+  const attachScript = useCallback((script: ScriptReference) => {
+    if (!source || !canReference || !matchesPage(script, new URL(source.url))) return;
     setAgentSource(source);
     setScriptReference(scriptReferenceSchema.parse(script));
+    composerInput.current?.focus({ preventScroll: true });
+  }, [canReference, source]);
+  function optimizeScript(script: SavedScript) {
+    attachScript(script);
     const composer = runtime.thread.composer;
     if (!composer.getState().text.trim()) composer.setText('请优化这个网页脚本。');
     composerInput.current?.focus({ preventScroll: true });
@@ -465,7 +485,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
     prompt = <PendingPageScript key={pendingActions[0].callId} />;
   } else if (scripts.url && scripts.dialog?.kind === 'save') {
     prompt = <SaveWebScriptDialog key={scripts.dialog.draft.id}
-      url={scripts.url} draft={scripts.dialog.draft} busy={scripts.controls.busy} onSave={scripts.saveDraft} onDismiss={scripts.close} />;
+      draft={scripts.dialog.draft} busy={scripts.controls.busy} onSave={scripts.saveDraft} onDismiss={scripts.close} />;
   } else if (saveError) {
     prompt = <ComposerPrompt className='conversation-error' alert actions={
       <button type='button' className='quiet-control' disabled={saving} onClick={() => void persist(chat.messages)}>重新保存</button>
@@ -487,7 +507,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
   }
 
   const scriptMenu = scripts.url && <WebScriptsPopup key={scripts.url.href} url={scripts.url} toolbar={toolbarActions}
-    controls={scripts.controls} canOptimize={canUseWebAgent && browser.mode !== 'block' && connected && !locked} onEdit={scripts.edit} onOptimize={optimizeScript} />;
+    controls={scripts.controls} canOptimize={canReference} onEdit={scripts.edit} onOptimize={optimizeScript} />;
   const standaloneScripts = source && !toolbarActions && scriptMenu;
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -522,6 +542,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
             onPausePageTask={handlingPage ? pausePageTask : undefined}
             locked={locked} running={running} onSettings={onOpenSettings}
             initialDraft={restoredDraft} onDraftChange={onDraftChange} quotes={quotes} onRemoveQuote={removeQuote} inputRef={composerInput}
+            onAttachScript={attachScript} scripts={references}
             onJumpQuote={jumpToQuote} scriptReference={attachedScript} onRemoveScriptReference={removeScriptReference}
             onModelChange={onModelChange} onEffortChange={setEffort} sessionUsage={sessionUsage} contextUsage={contextUsage} speed={speed} />
       }>
@@ -529,7 +550,7 @@ export default function Conversation({ id, entry, connection, preferred, profile
               className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void sendQuestion([{ type: 'text', text: '继续回答' }])}>继续回答</button>}
             {!recovery && latest?.role === 'user' && latest.metadata?.createdAt && !saveError && !errorText && !running && !saving && !sending.current && <button type='button' className='continue-reply quiet-control' disabled={locked || !connected} onClick={() => void retryQuestion()}>重试</button>}
       </Thread>
-      {scripts.url && scripts.dialog?.kind === 'edit' && <WebScriptEditorDialog key={scripts.dialog.draft.id} url={scripts.url}
+      {scripts.url && scripts.dialog?.kind === 'edit' && <WebScriptEditorDialog key={scripts.dialog.draft.id}
         initial={scripts.dialog.draft} controls={scripts.controls} onDismiss={scripts.close} />}
       </PageScriptContext.Provider>
     </AssistantRuntimeProvider>

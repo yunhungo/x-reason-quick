@@ -11,9 +11,9 @@ import { WebScriptEditor } from './WebScriptEditor';
 import type { PageScriptControls } from './use-page-scripts';
 import './WebScriptForms.scss';
 
-type Props = { url: URL; initial: ScriptDraft; controls: PageScriptControls; onDismiss: () => void };
+type Props = { initial: ScriptDraft; controls: PageScriptControls; onDismiss: () => void };
 
-export function WebScriptEditorDialog({ url, initial, controls, onDismiss }: Props) {
+export function WebScriptEditorDialog({ initial, controls, onDismiss }: Props) {
   const [script, setScript] = useState(initial);
   const [error, setError] = useState('');
   const label = initial.base ? '编辑脚本' : '新建脚本';
@@ -29,8 +29,7 @@ export function WebScriptEditorDialog({ url, initial, controls, onDismiss }: Pro
   }
   return <WorkspaceDialog className='web-script-dialog' label={label} onDismiss={onDismiss}>
     <div className='web-script-dialog-body'>
-      <h2>{label}</h2>
-      <WebScriptEditor script={script} url={url} locked={controls.busy || !controls.ready}
+      <WebScriptEditor script={script} locked={controls.busy || !controls.ready}
         running={controls.running.some(({ id }) => id === script.id)}
         onChange={(value) => { setError(''); setScript(value); }} onExecute={execute} onBack={onDismiss} />
       {(error || controls.error) && <p className='error' role='alert'>{error || controls.error}</p>}

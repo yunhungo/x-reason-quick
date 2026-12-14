@@ -37,12 +37,9 @@
 .web-scripts-popup-heading,
 .web-scripts-popup-list li { padding: .55rem .65rem; }
 .web-scripts-popup-heading { justify-content: space-between; }
-.web-scripts-popup-heading > div,
 .web-scripts-item-name { display: grid; min-inline-size: 0; flex: 1; }
-.web-scripts-popup-heading span,
 .web-scripts-item-name :is(strong, span) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.web-scripts-item-name span,
-.web-scripts-popup-heading span { font-size: 12px; }
+.web-scripts-item-name span { font-size: 12px; }
 .web-scripts-popup-list { list-style: none; padding: 0; margin: 0; }
 .web-scripts-popup-list li { border-block-start: 1px solid var(--line, var(--border)); }
 .web-scripts-popup-list:empty { display: none; }
@@ -68,3 +65,24 @@
   &:disabled { opacity: .5; cursor: default; }
   .workspace-icon { inline-size: 15px; block-size: 15px; }
 }
+
+.web-scripts-popup button.web-scripts-item-name {
+  display: grid;
+  justify-content: stretch;
+  min-inline-size: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 0;
+  border: 0;
+  &[draggable='true'] { cursor: grab; }
+  &:hover, &[aria-expanded='true'] { color: var(--accent-text, var(--accent)); }
+}
+.web-scripts-popup .web-scripts-execution {
+  padding: .35rem 0 .1rem;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.web-scripts-popup [aria-label='删除脚本']:hover { color: var(--error, #c6463d); }

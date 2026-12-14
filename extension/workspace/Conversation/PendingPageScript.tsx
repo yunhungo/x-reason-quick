@@ -28,7 +28,6 @@ export function PendingPageScript() {
   </>}>
     {draft ? <>
       <strong>{verb}脚本「{draft.name}」</strong>
-      {saving && <small>{draft.path === null ? '整个网站' : '仅本页'}</small>}
       {!matches && <p className='muted'>请返回原网页。</p>}
     </> : page.controls.busy ? '正在读取脚本…' : '找不到要操作的脚本。'}
     {error && <p role='alert' className='error'>{error}</p>}
