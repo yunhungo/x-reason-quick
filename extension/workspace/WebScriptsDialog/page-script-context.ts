@@ -15,9 +15,10 @@ export type PageScriptContextValue = {
   pending: ScriptAction[];
   resolve: (id: string) => ScriptDraft | undefined;
   canApprove: boolean;
-  run: (draft: ScriptDraft, action?: ScriptAction) => Promise<void>;
-  save: (draft: ScriptDraft, action?: ScriptAction) => void;
-  skip: (actions: ScriptAction[]) => void;
+  run: (draft: ScriptDraft) => Promise<void>;
+  save: (draft: ScriptDraft) => void;
+  approve: (draft: ScriptDraft, action: ScriptAction) => Promise<void>;
+  skip: (action: ScriptAction) => void;
 };
 
 export const PageScriptContext = createContext<PageScriptContextValue | null>(null);

@@ -11,6 +11,8 @@ import type { Connection, ServiceTier, ThinkingLevel } from '@/extension/workspa
 import type { DiscoveredModel } from '@/extension/model-catalog.js';
 import { ModelMenu } from '@/extension/workspace/ModelMenu/ModelMenu';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
+import { AgentMenu } from '@/extension/workspace/AgentMenu/AgentMenu';
+import type { AgentMode, SiteMode } from '@/extension/web-agent/site-policy';
 import { ChatAttachment } from '@/extension/workspace/ChatAttachment/ChatAttachment';
 import { ThinkingControl } from '@/extension/workspace/ThinkingControl/ThinkingControl';
 import { SessionUsagePopover } from '@/extension/workspace/SessionUsagePopover/SessionUsagePopover';
@@ -25,6 +27,7 @@ import './ChatComposer.scss';
 
 type Props = {
   profileId: string;
+  profileName: string;
   connection: Connection;
   preferred: Connection;
   catalog: DiscoveredModel[];
@@ -33,15 +36,19 @@ type Props = {
   canSearch: boolean;
   webSearch: boolean;
   onSearchChange: (enabled: boolean) => void;
+  agentBound: boolean;
   agentHost?: string;
   agentEnabled: boolean;
   agentSupported: boolean;
+  agentMode: SiteMode;
+  onAgentMode: (mode: AgentMode) => Promise<void>;
   onAgentToggle: () => void;
   canAccelerate: boolean;
   serviceTier: ServiceTier;
   connected: boolean;
   locked: boolean;
   running: boolean;
+  onPausePageTask?: () => void;
   sessionUsage: SessionUsage;
   speed: StreamSpeed;
   initialDraft?: Draft;
@@ -59,11 +66,13 @@ type Props = {
   onServiceTierChange: (tier: ServiceTier) => void;
 };
 
-export const ChatComposer = memo(function ChatComposer({ profileId, connection, preferred, catalog, levels, effort, connected, locked, running, initialDraft, onDraftChange, toolbarActions,
+export const ChatComposer = memo(function ChatComposer({ profileId, profileName, connection, preferred, catalog, levels, effort, connected, locked, running, initialDraft, onDraftChange, toolbarActions,
   canSearch, webSearch, onSearchChange, onSettings, onModelChange, onEffortChange, canAccelerate, serviceTier, onServiceTierChange,
-  sessionUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef,
-  agentHost, agentEnabled, agentSupported, onAgentToggle, scriptReference, onRemoveScriptReference }: Props) {
+  sessionUsage, speed, quotes, onRemoveQuote, onJumpQuote, inputRef, onPausePageTask,
+  agentBound, agentHost, agentEnabled, agentSupported, agentMode, onAgentMode, onAgentToggle, scriptReference, onRemoveScriptReference }: Props) {
   const aui = useAui();
+  const singleModelInHeader = toolbarActions && connected && !canAccelerate && profileName === connection.model &&
+    preferred.model === connection.model && catalog.every(({ id }) => id === connection.model);
   const text = useAuiState((state) => state.composer.text);
   const attachments = useAuiState((state) => state.composer.attachments);
   const [attachmentError, setAttachmentError] = useState('');
@@ -111,17 +120,16 @@ export const ChatComposer = memo(function ChatComposer({ profileId, connection, 
           onClick={onRemoveScriptReference}><WorkspaceIcon name='close' /></button>
       </div>}
       <ComposerPrimitive.Input asChild aria-label='消息' placeholder={quotes.length ? '针对引用内容提问…' : '输入消息…'}
-        unstable_insertNewlineOnTouchEnter addAttachmentOnPaste={false}>
+        unstable_insertNewlineOnTouchEnter addAttachmentOnPaste={!locked}>
         <textarea ref={inputRef} rows={1} />
       </ComposerPrimitive.Input>
       <div className='composer-toolbar'>
         <ComposerPrimitive.AddAttachment multiple className='icon-control quiet-control' aria-label='添加文件' title='添加文件' disabled={locked}>
           <WorkspaceIcon name='plus' />
         </ComposerPrimitive.AddAttachment>
-        {agentHost && <button type='button' className='icon-control quiet-control agent-toggle' aria-label='网页 Agent'
-          aria-pressed={agentEnabled} disabled={locked || !connected || !agentSupported}
-          title={agentSupported ? `网页 Agent · 读取 ${agentHost} 当前页面` : '当前思考档位不支持网页工具'}
-          onClick={onAgentToggle}><WorkspaceIcon name='agent' /></button>}
+        {agentBound && <AgentMenu key={agentHost} host={agentHost} enabled={agentEnabled} mode={agentMode}
+          disabled={locked || !connected} unsupported={!agentSupported}
+          onMode={onAgentMode} onToggle={onAgentToggle} />}
         {canSearch && <button type='button' className='icon-control quiet-control search-toggle'
           aria-label='联网搜索' aria-pressed={webSearch}
           title={webSearch ? '自动联网搜索 · 点击关闭' : '开启自动联网搜索'}
@@ -131,12 +139,16 @@ export const ChatComposer = memo(function ChatComposer({ profileId, connection, 
         <ThinkingControl profileId={profileId} connection={connection} levels={levels} effort={effort}
           disabled={locked || !connected} onChange={onEffortChange} />
         {sessionUsage.replyCount > 0 && <SessionUsagePopover usage={sessionUsage} onOpenSettings={onSettings} />}
-        <StreamSpeedPopover speed={speed} />
+        <StreamSpeedPopover speed={speed} compact={agentEnabled} />
         <div className='composer-actions'>
-          <ModelMenu connection={connection} preferred={preferred} catalog={catalog} disabled={locked}
+          {!singleModelInHeader && <ModelMenu connection={connection} preferred={preferred} catalog={catalog} disabled={locked}
             canAccelerate={canAccelerate} serviceTier={serviceTier} onServiceTierChange={onServiceTierChange}
-            onModelChange={onModelChange} />
-          {running ? (
+            onModelChange={onModelChange} />}
+          {onPausePageTask ? (
+            <button type='button' className='composer-pause' aria-label='暂停网页任务' title='暂停网页任务' onClick={onPausePageTask}>
+              暂停
+            </button>
+          ) : running ? (
             <ComposerPrimitive.Cancel className='icon-control composer-stop' aria-label='停止生成' title='停止生成'>
               <WorkspaceIcon name='stop' />
             </ComposerPrimitive.Cancel>

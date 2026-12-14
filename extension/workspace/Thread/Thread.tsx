@@ -19,6 +19,7 @@ import { browserImageDrag, droppedImageFile, droppedImageURL } from './dropped-i
 type Props = {
   toolbar: ReactNode;
   composer: ReactNode;
+  prompt?: ReactNode;
   children: ReactNode;
   pricing: Record<string, ModelPricing>;
   onOpenSettings: () => void;
@@ -30,7 +31,7 @@ type Props = {
   quoteDisabled: boolean;
 };
 
-export function Thread({ toolbar, composer, children, pricing, onOpenSettings, onQuote, onJumpQuote, transcriptRef,
+export function Thread({ toolbar, composer, prompt, children, pricing, onOpenSettings, onQuote, onJumpQuote, transcriptRef,
   quoteJumpActive, quoteDisabled, attachmentDisabled }: Props) {
   const aui = useAui();
   const [imageDragging, setImageDragging] = useState(false);
@@ -84,7 +85,12 @@ export function Thread({ toolbar, composer, children, pricing, onOpenSettings, o
           {children}
         </div>
         <ThreadPrimitive.ViewportFooter className='composer-shell'>
-          <ThreadPrimitive.ScrollToBottom className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'><WorkspaceIcon name='chevron-down' /></ThreadPrimitive.ScrollToBottom>
+          <div className='composer-float'>
+            <ThreadPrimitive.ScrollToBottom className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'>
+              <WorkspaceIcon name='chevron-down' />
+            </ThreadPrimitive.ScrollToBottom>
+            {prompt}
+          </div>
           {composer}
           <span className='conversation-drop-hint'>松开添加图片或文件</span>
           {dropError && <p className='conversation-drop-error' role='status'>{dropError}</p>}

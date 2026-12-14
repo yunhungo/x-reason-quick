@@ -26,14 +26,16 @@ type HistoryRow = Pick<HistoryRecord, 'id' | 'title' | 'updated' | 'connection'>
 type Props = {
   profile: Profile;
   source: PageSource | null;
+  sourceTabId?: number;
   history: HistoryRecord[] | null;
+  resumeId?: string;
   toolbarActions: Element | null;
   configureInTab: () => void;
 };
 
-export function Workspace({ profile: initialProfile, source: initialSource, history: initialHistory, toolbarActions, configureInTab }: Props) {
+export function Workspace({ profile: initialProfile, source: initialSource, sourceTabId, history: initialHistory, resumeId, toolbarActions, configureInTab }: Props) {
   const [profile, setProfile] = useState(initialProfile);
-  const source = usePageSource(initialSource);
+  const source = usePageSource(sourceTabId, initialSource);
   const { id: profileId, provider, baseURL, hasKey, permitted } = profile;
   const preferred = useMemo(() => ({ provider, model: profile.model }), [provider, profile.model]);
   const configVersion = `${provider}:${baseURL}:${preferred.model}`;
@@ -46,7 +48,7 @@ export function Workspace({ profile: initialProfile, source: initialSource, hist
     } catch {
       // The host's storage policy can disable session storage in the panel.
     }
-    const saved = initialHistory?.find(({ id }) => id === activeId);
+    const saved = initialHistory?.find(({ id }) => id === activeId) ?? initialHistory?.find(({ id }) => id === resumeId);
     return { id: saved?.id ?? crypto.randomUUID(), configVersion,
       model: saved?.connection.provider === provider ? saved.connection.model : preferred.model };
   });
@@ -162,7 +164,7 @@ export function Workspace({ profile: initialProfile, source: initialSource, hist
       <Suspense fallback={<p className='workspace-loading muted' role='status'>正在打开对话…</p>}>
         <Conversation key={session.id} id={session.id} entry={entry} connection={connection}
           profile={profile} connected={Boolean(connection.model && permitted && (hasKey || !apiProviders[provider].keyRequired))}
-          preferred={preferred} source={source} toolbarActions={toolbarActions} history={ordered} historyError={historyError}
+          preferred={preferred} source={source} pageBound={sourceTabId !== undefined} toolbarActions={toolbarActions} history={ordered} historyError={historyError}
           initialDraft={drafts.current.get(session.id)} onDraftChange={rememberDraft}
           onModelChange={changeModel} onOpenSettings={configureInTab}
           onNew={startNew} onSelect={selectSession} onDelete={deleteSession} />

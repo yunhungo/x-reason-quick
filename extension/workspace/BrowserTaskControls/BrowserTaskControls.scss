@@ -1,0 +1,18 @@
+/*
+ * @created 2026-12-11
+ * @description 在输入框上方提供网页任务恢复操作
+ * @author yunhungo
+ */
+.resume-task {
+  align-self: flex-end;
+  flex: none;
+  font-size: 13px;
+  font-weight: 550;
+  min-block-size: var(--agent-action);
+  padding: 6px var(--agent-lg);
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--popover);
+  box-shadow: var(--composer-shadow);
+  &:hover:enabled { background: var(--surface-subtle); }
+}

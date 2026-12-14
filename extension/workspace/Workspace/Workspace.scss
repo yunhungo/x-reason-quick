@@ -65,6 +65,14 @@
   --font-display: -apple-system, BlinkMacSystemFont, 'Hiragino Sans GB', 'PingFang SC', 'Noto Sans CJK SC', sans-serif;
   --font-mono: 'Maple Mono NF CN', 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --radius-control: 8px;
+  --agent-xs: 4px;
+  --agent-sm: 8px;
+  --agent-md: 12px;
+  --agent-lg: 16px;
+  --agent-radius: 14px;
+  --agent-action: 34px;
+  --agent-panel: color-mix(in srgb, var(--surface-subtle) 54%, var(--canvas));
+  --agent-positive: light-dark(#20734e, #81d2ab);
   --reading-width: 820px;
   --reading-gutter: clamp(12px, 2.5vw, 30px);
 }

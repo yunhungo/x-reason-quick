@@ -6,8 +6,8 @@
 .page-script-cards { display: grid; gap: .4rem; margin-block: .5rem .2rem; }
 .page-script-card {
   min-inline-size: 0;
-  border: 1px solid var(--line-strong);
-  border-radius: 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
   background: var(--surface-subtle);
   color: var(--ink);
   overflow: hidden;

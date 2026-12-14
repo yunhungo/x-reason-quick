@@ -8,8 +8,9 @@ import { createRoot } from 'react-dom/client';
 import { applyAppearance } from '@/extension/appearance.js';
 import { getChat, listChats } from '@/extension/api-keys.js';
 import { chatSettingsUrl, legacyChatId } from '@/extension/workspace-service.js';
-import { getPageSource, getWorkspacePanel } from './page-source';
+import { getPageBinding, getWorkspacePanel } from './page-source';
 import { loadHistory } from './conversation-history';
+import { readBrowserTask } from '@/extension/web-agent/browser-task';
 import { Workspace } from './Workspace/Workspace';
 
 const root = document.getElementById('workspace-root');
@@ -33,15 +34,16 @@ async function mount() {
   if (!profile) return <p><a href='settings.html#chat-settings'>打开设置管理聊天入口</a></p>;
   const toolbarActions = panel && window.parent.document.querySelector(`[data-chat-actions="${CSS.escape(profile.id)}"]`);
   const settingsUrl = chrome.runtime.getURL(chatSettingsUrl(profile.id));
-  const [source, history] = await Promise.all([
-    getPageSource(panel), loadHistory(profile.id).catch(() => null),
+  const [{ tabId, source }, history] = await Promise.all([
+    getPageBinding(panel), loadHistory(profile.id).catch(() => null),
   ]);
+  const task = await readBrowserTask(profile.id, source);
 
   function openConfiguration() {
     if (embedded) window.parent.postMessage({ type: 'dsquick-workspace-configure' }, location.origin);
     else void chrome.tabs.create({ url: settingsUrl });
   }
-  return <Workspace profile={profile} history={history} source={source}
+  return <Workspace profile={profile} history={history} sourceTabId={tabId} source={source} resumeId={task?.status !== 'complete' ? task?.conversationId : undefined}
     toolbarActions={toolbarActions} configureInTab={openConfiguration} />;
 }
 

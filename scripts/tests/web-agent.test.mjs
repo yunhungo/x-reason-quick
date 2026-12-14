@@ -5,6 +5,9 @@
  */
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
+import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
 import { sourceAlias } from '../source-alias.mjs';
 
@@ -14,15 +17,22 @@ const server = await createServer({
   optimizeDeps: { noDiscovery: true, include: [] },
 });
 after(() => server.close());
+const { Thread } = await server.ssrLoadModule('/extension/workspace/Thread/Thread.tsx');
+const { ToolActivity } = await server.ssrLoadModule('/extension/workspace/ToolActivity/ToolActivity.tsx');
+const { PendingPageScript } = await server.ssrLoadModule('/extension/workspace/Conversation/PendingPageScript.tsx');
+const { PageScriptContext } = await server.ssrLoadModule('/extension/workspace/WebScriptsDialog/page-script-context.ts');
+const { BrowserTaskControls } = await server.ssrLoadModule('/extension/workspace/BrowserTaskControls/BrowserTaskControls.tsx');
+const { AgentMenu } = await server.ssrLoadModule('/extension/workspace/AgentMenu/AgentMenu.tsx');
 const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/script-parser.ts');
 const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
 const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
-const { createTranscript, transcript } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
+const { createTranscript, transcript, toThreadMessage } = await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
 const { transportMessages } = await server.ssrLoadModule('/extension/workspace/agent.ts');
 const { pendingScriptActions, shouldResumeScriptActions } = await server.ssrLoadModule('/extension/workspace/script-tool-actions.ts');
+const { samePageSite } = await server.ssrLoadModule('/extension/workspace/page-source.ts');
 const { pageClickInput } = await server.ssrLoadModule('/extension/web-agent/page-interaction.ts');
 const { createBrowserTask, taskContinuation } = await server.ssrLoadModule('/extension/web-agent/browser-task.ts');
 const { pagePermission, sitePolicyKey } = await server.ssrLoadModule('/extension/web-agent/site-policy.ts');
@@ -30,6 +40,7 @@ const { taskBudget } = await server.ssrLoadModule('/extension/web-agent/task-run
 const { interactiveTools } = await server.ssrLoadModule('/extension/web-agent/interactive-tools.ts');
 const end = { paused: false, interrupted: false, awaiting: false, declined: false, failed: false, hasAnswer: true };
 const { taskTabURL } = await server.ssrLoadModule('/extension/web-agent/page-tabs.ts');
+const { recoverableTask } = await server.ssrLoadModule('/extension/workspace/BrowserTaskControls/task-recovery.ts');
 
 const code = 'page.hide(".sponsored");\npage.style("body", { "background-color": "#151515", color: "#eee" });';
 
@@ -64,6 +75,104 @@ test('page scope ignores URL parameters and site scope retains exact scheme, hos
   assert.equal(matchesPage({ ...script, path: null }, new URL('http://localhost:8123/other')), true);
   assert.equal(matchesPage({ ...script, path: null }, new URL('http://localhost:8000/article')), false);
   assert.equal(hostPermission(url), 'http://localhost/*');
+});
+
+test('a refreshed page keeps the agent enabled only in its original tab and site', () => {
+  const initial = { id: 7, url: 'https://example.com/article', host: 'example.com' };
+  assert.equal(samePageSite(initial, { ...initial }), true);
+  assert.equal(samePageSite(initial, { ...initial, url: 'https://example.com/next' }), true);
+  assert.equal(samePageSite(initial, { ...initial, id: 8 }), false);
+  assert.equal(samePageSite(initial, { ...initial, url: 'https://example.com:8443/next' }), false);
+  assert.equal(samePageSite(initial, null), false);
+});
+
+test('the page prompt sits above the composer outside the transcript and offers just two direct choices', () => {
+  function Fixture({ siteChanged }) {
+    const runtime = useExternalStoreRuntime({ messages: [], convertMessage: toThreadMessage });
+    const prompt = createElement(ToolActivity, {
+      part: { type: 'tool-clickPageElement', approval: { id: 'approve' }, input: { name: '展开评论' } },
+      source: { url: 'https://example.org/post' }, siteChanged, canRespond: true, onApproval() {},
+    });
+    return createElement(AssistantRuntimeProvider, { runtime }, createElement(Thread, {
+      prompt, quoteDisabled: true, composer: createElement('form', { className: 'chat-composer' }),
+    }, '已有消息'));
+  }
+  const html = renderToStaticMarkup(createElement(Fixture, { siteChanged: false }));
+  assert.match(html, /conversation-transcript.*已有消息.*composer-shell.*composer-float.*点击「展开评论」.*拒绝.*允许.*chat-composer/s);
+  const prompt = html.match(/<section class="composer-prompt.*?<\/section>/s)[0];
+  assert.equal(prompt.match(/<button\b/g).length, 2);
+  assert.doesNotMatch(prompt, /example\.org|来源网页|aria-expanded|aria-haspopup|<details|disabled/);
+  const changed = renderToStaticMarkup(createElement(Fixture, { siteChanged: true }));
+  assert.match(changed, /已切换网页.*>拒绝<.*disabled=""[^>]*>允许</s);
+});
+
+test('one form request lists each proposed value in order and asks for just one decision', () => {
+  const fields = [
+    { ref: 'one', name: '姓名', value: '小蓝' },
+    { ref: 'two', name: '兴趣方向', value: ['摄影', '旅行'] },
+    { ref: 'three', name: '接收活动通知', value: false },
+    { ref: 'four', name: '备注', value: '' },
+    { ref: 'five', name: '可选时段', value: [] },
+  ];
+  const render = (entries, siteChanged = false) => renderToStaticMarkup(createElement(ToolActivity, {
+    part: { type: 'tool-fillPageFields', approval: { id: 'fill' }, input: { fields: entries } },
+    source: { url: 'https://example.org/form' }, siteChanged, canRespond: true, onApproval() {},
+  }));
+  const html = render(fields);
+  assert.equal(html.match(/<dt>/g).length, fields.length);
+  assert.match(html, /姓名.*小蓝.*兴趣方向.*摄影、旅行.*接收活动通知.*取消勾选.*备注.*清空.*可选时段.*清空/s);
+  assert.match(html, /共 5 项.*>拒绝<.*>允许填写</s);
+  assert.equal(html.match(/<button\b/g).length, 2);
+  assert.doesNotMatch(html, /<input|<select|aria-expanded|aria-haspopup|example\.org/);
+  assert.doesNotMatch(render(fields.slice(0, 1)), /共 1 项|data-stacked/);
+  const changed = render(fields, true);
+  assert.doesNotMatch(changed, /小蓝|摄影|共 5 项/);
+  assert.match(changed, /已切换网页.*disabled=""[^>]*>允许填写</s);
+});
+
+test('each script decision has a single direct action and no nested editor, disclosure or library controls', () => {
+  const draft = { id: 'night', name: '夜间阅读', origin: 'https://example.org', path: '/article', code };
+  const pending = ['runPageScript', 'savePageScript'].map((tool) => ({ tool, callId: tool, scriptId: draft.id }));
+  const value = { url: new URL(draft.origin + draft.path), controls: { ready: true }, canApprove: true,
+    resolve: () => draft, pending };
+  const render = () => renderToStaticMarkup(createElement(PageScriptContext.Provider, { value }, createElement(PendingPageScript)));
+  const run = render();
+  assert.match(run, /运行脚本「夜间阅读」.*跳过.*>运行</s);
+  assert.doesNotMatch(run, /example\.org|保存|查看代码|aria-expanded|<form/);
+  assert.equal(run.match(/<button\b/g).length, 2);
+  pending.shift();
+  const save = render();
+  assert.match(save, /保存脚本「夜间阅读」.*仅本页.*跳过.*>保存</s);
+  assert.doesNotMatch(save, /example\.org|允许运行|查看代码|aria-expanded|<form/);
+  assert.equal(save.match(/<button\b/g).length, 2);
+  draft.path = null;
+  assert.match(render(), /整个网站/);
+});
+
+test('a paused task without a warning is a single floating action', () => {
+  const html = renderToStaticMarkup(createElement(BrowserTaskControls, {
+    task: { status: 'paused', steps: [] }, locked: false, hint: '', resume() {},
+  }));
+  assert.match(html, /^<button[^>]*>继续网页任务<\/button>$/);
+});
+
+test('the agent toggle and site permission have independent states even while the agent is off', () => {
+  for (const enabled of [false, true]) {
+    for (const [mode, label] of Object.entries({ ask: '询问', read: '只读', auto: '自动' })) {
+      const html = renderToStaticMarkup(createElement(AgentMenu, {
+        host: 'https://example.org', mode, enabled, disabled: false, unsupported: false,
+        onToggle() {}, async onMode() {},
+      }));
+      const buttons = html.match(/<button\b.*?<\/button>/g);
+      assert.equal(buttons.length, 2);
+      const [toggle, permission] = buttons;
+      assert.ok(toggle.includes(`aria-pressed="${enabled}"`) && toggle.includes('#agent'));
+      assert.doesNotMatch(toggle, /aria-haspopup|aria-expanded|disabled/);
+      assert.match(permission, /aria-haspopup="menu"/);
+      assert.doesNotMatch(permission, /aria-pressed|disabled/);
+      assert.ok(permission.includes(`>${label}<`));
+    }
+  }
 });
 
 test('browser tools expand on demand, with stable order and separate site, edition and attachment limits', async () => {
@@ -214,6 +323,22 @@ test('task checkpoint records uncertainty and blocks a second dispatch before ve
   await task.pause();
   assert.equal((await click()).error !== undefined, true);
   assert.equal(changes, 1);
+});
+
+test('recovery belongs to the latest question and distinguishes retry from resuming actual activity', () => {
+  const source = { id: 7, url: 'https://example.com/article', host: 'example.com' };
+  const task = createBrowserTask('profile', source, 'conversation', 'run', '展开评论').get();
+  const question = { id: task.id, role: 'user', parts: [] };
+  assert.equal(recoverableTask(task, 'another-question', question, false), undefined);
+  assert.equal(recoverableTask({ ...task, status: 'complete' }, task.id, question, false), undefined);
+  assert.equal(recoverableTask(task, task.id, question, true), undefined);
+  assert.equal(recoverableTask(task, task.id, question, false), task);
+  const reply = { id: 'reply', role: 'assistant', parts: [
+    { type: 'tool-inspectPage', state: 'output-available', toolCallId: 'read', input: {}, output: { elements: [] } },
+  ] };
+  for (const message of [reply, transcript([reply])[0]]) {
+    assert.equal(recoverableTask(task, task.id, message, true), task);
+  }
 });
 
 test('form preflight omits values and a handoff cannot write even if the field later changes', async (t) => {

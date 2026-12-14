@@ -32,6 +32,7 @@
   user-select: none;
 }
 :root[data-embedded='true'] .conversation-bar { display: flex; pointer-events: none; }
+:root[data-embedded='true']:not([data-floating='true']) .conversation-bar { background: var(--canvas); pointer-events: auto; }
 :root[data-embedded='true'] .conversation-bar .history-open { pointer-events: auto; }
 .conversation-bar[data-script-controls] { display: flex; }
 .conversation-script-controls {
@@ -71,7 +72,14 @@
   .conversation-bar .history-open { background: var(--popover); -webkit-backdrop-filter: none; backdrop-filter: none; }
   .conversation-bar .history-open:is(:hover:enabled, [data-state='open']) { background: var(--selected); }
 }
-.conversation-feed { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.conversation-feed {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block-start: var(--conversation-bar-height);
+}
 .conversation-empty { margin: auto auto 0; padding: 20px var(--reading-gutter); text-align: center; }
 .thread-column:has(.conversation-empty) .composer-shell { margin-block-end: auto; margin-block-start: 0; }
 :root[data-embedded='true'] .thread-column:has(.conversation-empty) .composer-shell { margin-block: auto 0; }
@@ -91,17 +99,24 @@
   > [data-role='assistant'] + [data-role='user'] { margin-block-start: var(--turn-space); }
 }
 .conversation-transcript:empty { display: none; }
-.conversation-error { color: var(--error); font-size: 13px; overflow-wrap: anywhere; }
-.conversation-error-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-block-start: 4px; }
-.conversation-error-actions button { min-block-size: 28px; padding: 2px 1px; color: var(--muted); }
-.conversation-error-actions button:hover:enabled { color: var(--ink); }
+.conversation-transcript > [data-pending-only]:last-child { display: none; }
+.conversation-error .composer-prompt-body { color: var(--error); }
 .composer-shell { padding: 8px var(--reading-gutter) max(14px, env(safe-area-inset-bottom)); }
 :root[data-embedded='true'] {
-  --reading-gutter: clamp(8px, 2.3vw, 16px);
+  --reading-gutter: clamp(12px, 3.2vw, 20px);
 }
 :root[data-embedded='true'] .conversation-transcript { --turn-space: 22px; padding-block: 10px 16px; }
 :root[data-embedded='true'] .chat-composer textarea { min-block-size: 38px; }
-@media (max-width: 380px) { .composer-shell { padding-inline: 4px; } }
+:root[data-embedded='true'] .conversation-transcript {
+  > [data-role='user']:has(+ [data-role='assistant'] .browser-trace) .message-meta { display: none; }
+  > [data-role='assistant']:has(.browser-trace):not(:has(~ .conversation-message)) .message-meta { opacity: 1; }
+  @media (hover: hover) and (pointer: fine) {
+    > [data-role='assistant']:has(.browser-trace):has(~ .conversation-message):not(:hover, :focus-within, [data-trace-open], :has([data-state='open'])) .message-meta:not(:has(> span)) {
+      opacity: 0;
+    }
+  }
+}
+:root[data-embedded='true'] .composer-shell { padding-block: var(--agent-sm) max(var(--agent-md), env(safe-area-inset-bottom)); }
 
 .composer-shell { position: sticky; z-index: 4; bottom: 0; margin-top: auto; background: var(--canvas); }
 .composer-shell::before {
@@ -115,12 +130,13 @@
 }
 :root[data-floating='true'] .composer-shell { background: transparent; }
 :root[data-floating='true'] .composer-shell::before { display: none; }
-.scroll-latest { position: absolute; inset-block-end: 100%; inset-inline-start: 50%; transform: translateX(-50%); border-radius: 50%; background: var(--canvas); border-color: var(--line); box-shadow: var(--shadow); }
+.scroll-latest { border-radius: 50%; background: var(--canvas); border-color: var(--line); box-shadow: var(--shadow); }
 .scroll-latest:disabled { display: none; }
 .continue-reply { justify-self: start; color: var(--accent-text); font-size: 13px; }
 .conversation-drop-hint,
 .conversation-drop-error {
   position: absolute;
+  z-index: 2;
   inset-inline-start: 50%;
   inset-block-end: calc(100% + 4px);
   transform: translateX(-50%);

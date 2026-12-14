@@ -9,10 +9,9 @@
   border-radius: calc(var(--radius-control) + 4px);
   overflow: auto;
   overscroll-behavior: contain;
-
-  h2 { font-size: 1rem; color: var(--ink-strong); }
 }
-.web-script-save { width: min(24rem, calc(100% - 1.25rem)); }
+.web-script-dialog-body h2 { font-size: 1rem; color: var(--ink-strong); }
+.web-script-save .web-script-dialog-body { grid-template-columns: minmax(0, 1fr); padding: var(--agent-md); }
 .web-script-dialog-body { display: grid; gap: .75rem; padding: 1rem; }
 .web-script-editor { display: grid; gap: .625rem; }
 .web-script-field {

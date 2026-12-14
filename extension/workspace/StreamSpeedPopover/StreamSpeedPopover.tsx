@@ -9,12 +9,12 @@ import type { StreamSpeed } from '@/extension/workspace/stream-speed';
 import { StreamSpeedPanel } from './StreamSpeedPanel';
 import './StreamSpeedPopover.scss';
 
-export const StreamSpeedPopover = memo(function StreamSpeedPopover({ speed }: { speed: StreamSpeed }) {
+export const StreamSpeedPopover = memo(function StreamSpeedPopover({ speed, compact }: { speed: StreamSpeed; compact?: boolean }) {
   const label = useSyncExternalStore(speed.subscribeLabel, speed.getLabel);
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
-  if (!label.visible) return null;
+  if (!label.visible || (compact && !open && (!label.live || label.tps === undefined))) return null;
   const rate = label.tps;
   const text = rate === undefined ? '···' : rate >= 1000 ? `${Math.min(99, Math.round(rate / 1000))}k` : String(rate);
   const title = rate === undefined ? '生成速度 · 等待首字' : `生成速度 · ${rate} tps`;

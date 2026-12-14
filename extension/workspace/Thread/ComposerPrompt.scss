@@ -1,0 +1,94 @@
+/*
+ * @created 2026-12-13
+ * @description 以输入框为锚点悬浮临时操作，长内容在面板内部滚动
+ * @author yunhungo
+ */
+.composer-float {
+  position: absolute;
+  z-index: 1;
+  inset-inline: var(--reading-gutter);
+  inset-block-end: 100%;
+  margin-inline: auto;
+  max-inline-size: var(--reading-width);
+  max-block-size: min(55dvh, max(72px, calc(100dvh - 100% - var(--conversation-bar-height) - 12px)));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--agent-sm);
+  pointer-events: none;
+
+  > * { pointer-events: auto; }
+  .scroll-latest { flex: none; }
+  &:has(.composer-prompt, .web-script-save)::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: -20px 0 0;
+    background: linear-gradient(transparent, var(--canvas) 24px);
+  }
+}
+.composer-prompt,
+.composer-float > .web-script-save {
+  inline-size: 100%;
+  min-block-size: 0;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--agent-radius);
+  background: var(--popover);
+  color: var(--ink);
+  box-shadow: var(--composer-shadow);
+}
+.composer-prompt {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  padding: 10px var(--agent-md) 10px 14px;
+  font-size: 13px;
+  line-height: 1.45;
+
+  &:has(.composer-prompt-actions) { column-gap: var(--agent-sm); }
+}
+.composer-prompt-body,
+.composer-float > .web-script-save {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+.composer-prompt-body {
+  display: grid;
+  grid-column: 1;
+  align-content: safe center;
+  gap: 2px;
+  strong { color: var(--ink-strong); font-size: 14px; font-weight: 550; }
+  small { color: var(--muted); font-size: 12px; }
+}
+.composer-prompt-actions {
+  grid-column: 2;
+  place-self: center end;
+  display: flex;
+  align-items: center;
+  gap: var(--agent-xs);
+
+  button { min-block-size: 32px; padding: 5px 10px; border-radius: 9px; }
+  .quiet-control { color: var(--ink-secondary); }
+  .primary {
+    padding-inline: 14px;
+    color: var(--canvas);
+    background: var(--ink-strong);
+    font-weight: 550;
+
+    &:hover:enabled { background: var(--ink); }
+  }
+}
+@mixin stacked-prompt {
+  grid-template-rows: minmax(0, 1fr) auto;
+  row-gap: var(--agent-sm);
+  .composer-prompt-body { grid-column: 1 / -1; }
+  .composer-prompt-actions { grid-row: 2; }
+}
+.composer-prompt[data-stacked], .composer-prompt:has(.error) { @include stacked-prompt; }
+@media (max-width: 295px) {
+  .composer-float .composer-prompt { @include stacked-prompt; }
+}

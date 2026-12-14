@@ -21,7 +21,7 @@ type Props = {
   portal?: Element;
 };
 
-const menuItems = '[role="menuitemradio"]:not(:disabled)';
+const menuItems = ':is([role="menuitemradio"], [role="menuitem"]):not(:disabled)';
 
 export function WorkspacePopover({ trigger, className, label, children, align = 'start', side = 'top',
   menu = false, open, onOpenChange, portal }: Props) {

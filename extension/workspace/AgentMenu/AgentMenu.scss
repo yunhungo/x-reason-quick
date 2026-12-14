@@ -1,0 +1,89 @@
+/*
+ * @created 2026-12-11
+ * @description 排列输入栏的网页 Agent 开关和站点权限选择器
+ * @author yunhungo
+ */
+.agent-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  border-radius: var(--radius-control);
+  box-shadow: inset 0 0 0 1px var(--line);
+
+  > button {
+    min-block-size: var(--composer-control);
+    block-size: var(--composer-control);
+    border: 0;
+    &:focus-visible { outline-offset: -2px; }
+  }
+  .agent-toggle {
+    inline-size: var(--composer-control);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+    box-shadow: inset -1px 0 var(--line);
+
+    &[aria-pressed='true'] {
+      background: var(--accent);
+      color: var(--accent-ink);
+      box-shadow: none;
+      &:hover:enabled { filter: brightness(.92); }
+      &:focus-visible { outline-color: var(--accent-ink); outline-offset: -3px; }
+      &:disabled { opacity: 1; }
+    }
+  }
+  .agent-permission {
+    gap: 2px;
+    padding: 0 5px 0 6px;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+    font-size: 12px;
+    font-weight: 550;
+    &[aria-expanded='true'] { background: var(--hover); color: var(--ink); }
+    .workspace-icon { inline-size: 11px; block-size: 11px; }
+  }
+}
+.chat-composer:has(.agent-permission[aria-expanded='true']) { anchor-name: --agent-composer; }
+@supports (bottom: anchor(--agent-composer top)) {
+  .workspace-popover.agent-mode-menu[data-side='top'] {
+    inset-block-end: calc(anchor(--agent-composer top, 90px) + var(--agent-sm));
+    max-block-size: max(64px, calc(100dvh - anchor-size(--agent-composer block, 90px) - 40px));
+  }
+}
+.agent-mode-menu {
+  --popover-width: min(168px, calc(100vw - 20px));
+  max-block-size: calc(100dvh - 72px);
+  padding: var(--agent-xs);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--agent-radius);
+  background: var(--popover);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+  line-height: 1.4;
+  user-select: none;
+
+  .agent-menu-site {
+    padding: 6px var(--agent-sm);
+    color: var(--ink-secondary);
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  button {
+    inline-size: 100%;
+    justify-content: space-between;
+    padding: 6px var(--agent-sm);
+    min-block-size: 32px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--ink);
+    &:hover:enabled, &:focus-visible { background: var(--hover); }
+    &[aria-checked='true'] { background: var(--selected); color: var(--accent-text); }
+    &:focus-visible { outline-width: 1px; outline-offset: -1px; }
+    .workspace-icon { inline-size: 15px; block-size: 15px; }
+  }
+  .agent-access-hint { margin: 6px var(--agent-sm); color: var(--ink-secondary); }
+  p[role='alert'] { margin: var(--agent-sm); color: var(--error); user-select: text; }
+}

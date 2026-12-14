@@ -6,6 +6,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import { pageURL, scriptDraftSchema } from '@/extension/web-agent/script-contract';
 import type { ScriptDraft } from '@/extension/web-agent/script-contract';
+import type { ScriptActionResult } from '@/extension/web-agent/chat-tools';
 import type { WorkspaceMessage } from '@/extension/workspace/agent';
 import { proposedPageScripts } from '@/extension/workspace/chat-transcript';
 import type { PageSource } from '@/extension/workspace/page-source';
@@ -13,8 +14,8 @@ import type { ScriptAction } from '@/extension/workspace/script-tool-actions';
 import type { PageScriptContextValue } from './page-script-context';
 import { usePageScripts } from './use-page-scripts';
 
-type Dialog = { source: PageSource; draft: ScriptDraft; kind: 'save' | 'edit'; action?: ScriptAction };
-type Complete = (action: ScriptAction, status: 'applied' | 'saved' | 'skipped', id?: string) => Promise<void>;
+type Dialog = { source: PageSource; draft: ScriptDraft; kind: 'save' | 'edit' };
+type Complete = (action: ScriptAction, result: ScriptActionResult) => Promise<void>;
 
 export function useScriptSession(source: PageSource | null, messages: WorkspaceMessage[], pending: ScriptAction[],
   canApprove: boolean, complete: Complete) {
@@ -33,34 +34,38 @@ export function useScriptSession(source: PageSource | null, messages: WorkspaceM
   }, [controls.scripts, messages]);
 
   const run = useCallback(async (draft: ScriptDraft, action?: ScriptAction) => {
-    if (action && !canApprove) throw new Error('来源网页已切换。');
     const saved = controls.scripts.find((row) => row.id === (draft.base?.id ?? draft.id) && row.code === draft.code);
-    await controls.execute(saved ? { kind: 'run', id: saved.id, revision: saved.revision } : { kind: 'preview', script: draft });
-    if (action) await complete(action, 'applied', saved?.id ?? draft.id);
-  }, [canApprove, complete, controls.execute, controls.scripts]);
+    const id = saved?.id ?? draft.id;
+    const state = await controls.execute(saved ? { kind: 'run', id: saved.id, revision: saved.revision } : { kind: 'preview', script: draft });
+    if (action) await complete(action, {
+      status: 'applied', scriptId: id, report: state.running.find((item) => item.id === id)?.report, code: draft.code,
+    });
+  }, [complete, controls.execute, controls.scripts]);
   const edit = useCallback((draft: ScriptDraft) => {
     if (source) setEditor({ source, draft, kind: 'edit' });
   }, [source]);
-  const save = useCallback((draft: ScriptDraft, action?: ScriptAction) => {
-    if (!source || action && !canApprove) return;
-    const saved = controls.scripts.find((script) => script.id === draft.id && script.code === draft.code);
-    const current = saved ? { ...saved, id: crypto.randomUUID(), base: { id: saved.id, revision: saved.revision } } : draft;
-    setEditor({ source, draft: current, kind: 'save', action });
-  }, [canApprove, controls.scripts, source]);
-  const skip = useCallback((actions: ScriptAction[]) => {
-    void Promise.all(actions.map((action) => complete(action, 'skipped')));
+  const save = useCallback((draft: ScriptDraft) => {
+    if (source) setEditor({ source, draft, kind: 'save' });
+  }, [source]);
+  const skip = useCallback((action: ScriptAction) => {
+    void complete(action, { status: 'skipped', scriptId: action.scriptId });
   }, [complete]);
   const close = useCallback(() => setEditor(null), []);
   const saveDraft = useCallback(async (draft: ScriptDraft) => {
-    if (dialog?.action && !canApprove) throw new Error('来源网页已切换。');
     await controls.execute({ kind: 'save', script: draft });
     close();
-    if (dialog?.action) await complete(dialog.action, 'saved', draft.base?.id ?? draft.id);
-  }, [canApprove, close, complete, controls.execute, dialog?.action]);
+  }, [close, controls.execute]);
+  const approve = useCallback(async (draft: ScriptDraft, action: ScriptAction) => {
+    if (!canApprove) throw new Error('来源网页已切换。');
+    if (action.tool === 'runPageScript') return run(draft, action);
+    const saved = controls.scripts.find((script) => script.id === draft.id && script.code === draft.code);
+    if (!saved) await controls.execute({ kind: 'save', script: draft });
+    await complete(action, { status: 'saved', scriptId: draft.base?.id ?? draft.id });
+  }, [canApprove, complete, controls.execute, controls.scripts, run]);
   const pendingMessageId = pending.length ? messages.at(-1)?.id : undefined;
   const context = useMemo<PageScriptContextValue>(() => ({
     url, controls, pendingMessageId,
-    pending, resolve, canApprove, run, save, skip,
-  }), [url, controls, pendingMessageId, pending, resolve, canApprove, run, save, skip]);
+    pending, resolve, canApprove, run, save, approve, skip,
+  }), [url, controls, pendingMessageId, pending, resolve, canApprove, run, save, approve, skip]);
   return { context, url, controls, dialog, edit, close, saveDraft };
 }

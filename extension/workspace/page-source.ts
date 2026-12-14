@@ -4,8 +4,13 @@
  * @author yunhungo
  */
 import { readPageSelection } from '@/extension/page-selection.js';
+import { pageURL } from '@/extension/web-agent/script-contract';
 
 export type PageSource = { id: number; url: string; host: string };
+
+export function samePageSite(first: PageSource | null, second: PageSource | null) {
+  return Boolean(first && second && first.id === second.id && new URL(first.url).origin === new URL(second.url).origin);
+}
 
 export function getWorkspacePanel(id: string): URL | null {
   try {
@@ -17,19 +22,25 @@ export function getWorkspacePanel(id: string): URL | null {
   }
 }
 
-export async function getPageSource(panel: URL | null): Promise<PageSource | null> {
+export async function getPageBinding(panel: URL | null): Promise<{ tabId?: number; source: PageSource | null }> {
   const current = await chrome.tabs.getCurrent();
-  let sourceId = current?.openerTabId;
+  let tabId = current?.openerTabId;
   if (panel) {
     const configured = Number(panel.searchParams.get('source'));
     if (!Number.isSafeInteger(configured) || configured <= 0 ||
-        (current?.id !== undefined && current.id !== configured)) return null;
-    sourceId = configured;
+        (current?.id !== undefined && current.id !== configured)) return { source: null };
+    tabId = configured;
   }
-  if (sourceId === undefined) return null;
-  const page = await chrome.tabs.get(sourceId).catch(() => null);
-  if (page?.id === undefined || !page.url || !/^https?:/.test(page.url)) return null;
-  return { id: page.id, url: page.url, host: new URL(page.url).hostname };
+  return { tabId, source: tabId === undefined ? null : await readPageSource(tabId) };
+}
+
+export function pageSourceFromTab(tab: chrome.tabs.Tab | null): PageSource | null {
+  const url = pageURL(tab?.url ?? '');
+  return tab?.id !== undefined && url ? { id: tab.id, url: url.href, host: url.hostname } : null;
+}
+
+export async function readPageSource(tabId: number): Promise<PageSource | null> {
+  return pageSourceFromTab(await chrome.tabs.get(tabId).catch(() => null));
 }
 
 export async function readSelection(source: PageSource | null) {
