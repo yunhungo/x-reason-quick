@@ -3,7 +3,7 @@
  * @description 在模型请求、本地历史和聊天组件之间保留附件及消息元数据
  * @author yunhungo
  */
-import type { CompleteAttachment, ReasoningMessagePart, SourceMessagePart, TextMessagePart, ThreadMessageLike } from '@assistant-ui/react';
+import type { CompleteAttachment, ThreadMessageLike } from '@assistant-ui/react';
 import type { WorkspaceMessage } from './agent';
 import { historyPart, messageMetadata, settleStoredSearch } from './conversation-history';
 import type { HistoryMessage } from './conversation-history';
@@ -11,6 +11,8 @@ import { hasSearchActivity } from './search-activity';
 import { sdkCitationAnchors } from './citation-anchors';
 import { scriptDraftSchema } from '@/extension/web-agent/script-contract';
 import { pendingScriptActions } from './script-tool-actions';
+import { browserTrace, browserTracePart } from './browser-trace';
+import type { BrowserTrace } from './browser-trace';
 
 export function proposedPageScripts(parts: WorkspaceMessage['parts']) {
   return parts.flatMap((part) => {
@@ -27,7 +29,7 @@ function visibleMessage(message: WorkspaceMessage, live = false): HistoryMessage
   const { id, role, parts, metadata } = message;
   if (role !== 'user' && role !== 'assistant') return [];
   const citations = new Map<string, Extract<HistoryMessage['parts'][number], { type: 'source-url' }>>();
-  const content = parts.flatMap((part): HistoryMessage['parts'] => {
+  function visibleParts(part: WorkspaceMessage['parts'][number]): HistoryMessage['parts'] {
     if (part.type === 'text' && part.text.trim()) {
       if ((role === 'user' && part.providerMetadata?.dsquick) ||
           (role === 'assistant' && part.providerMetadata?.dsquickCitations)) {
@@ -63,10 +65,22 @@ function visibleMessage(message: WorkspaceMessage, live = false): HistoryMessage
       if (result.success) return [result.data];
     }
     return [];
-  });
+  }
+  const content: HistoryMessage['parts'] = [];
+  const positions: number[] = [];
+  for (const part of parts) {
+    // Count only persisted parts so the same positions work when reopening the chat.
+    positions.push(content.length);
+    content.push(...visibleParts(part));
+  }
   const pageScripts = role === 'assistant' ? proposedPageScripts(parts) : [];
-  const info = messageMetadata.safeParse(pageScripts.length ? { ...metadata, pageScripts } : metadata).data;
+  const browserSteps = role === 'assistant' ? browserTrace(parts, positions, live) : [];
+  const updated = pageScripts.length || browserSteps.length ? {
+    ...metadata, ...(pageScripts.length && { pageScripts }), ...(browserSteps.length && { browserSteps }),
+  } : metadata;
+  const info = messageMetadata.safeParse(updated).data;
   return content.length || (role === 'assistant' && (hasSearchActivity(info) || info?.pageScripts?.length ||
+    info?.browserSteps?.length ||
     live && pendingScriptActions(message).length))
     ? [{ id, role, parts: content, ...(info && { metadata: info }) }] : [];
 }
@@ -122,8 +136,20 @@ function readAttachment(part: HistoryMessage['parts'][number], fallbackId: strin
 
 export function toThreadMessage({ id, role, parts, metadata }: HistoryMessage): ThreadMessageLike {
   const attachments: SavedAttachment[] = [];
-  const content: (TextMessagePart | SourceMessagePart | ReasoningMessagePart)[] = [];
+  const content: Exclude<ThreadMessageLike['content'], string>[number][] = [];
+  const stepsByPosition = new Map<number, BrowserTrace>();
+  for (const step of role === 'assistant' ? metadata?.browserSteps ?? [] : []) {
+    const position = Math.min(step.position ?? 0, parts.length);
+    const group = stepsByPosition.get(position);
+    if (group) group.push(step);
+    else stepsByPosition.set(position, [step]);
+  }
+  function appendSteps(position: number) {
+    const steps = stepsByPosition.get(position);
+    if (steps?.length) content.push({ type: 'data', id: steps[0].id, name: browserTracePart, data: steps });
+  }
   parts.forEach((part, index) => {
+    appendSteps(index);
     const file = role === 'user' && readAttachment(part, `${id}:${index}`);
     if (role === 'assistant' && part.type === 'source-url') {
       content.push({ type: 'source', sourceType: 'url', id: part.sourceId, url: part.url, title: part.title });
@@ -135,6 +161,7 @@ export function toThreadMessage({ id, role, parts, metadata }: HistoryMessage): 
       content.push({ type: 'text', text: part.text, ...(citations && { providerMetadata: { dsquickCitations: citations } }) });
     }
   });
+  appendSteps(parts.length);
   return { id, role, content, attachments, createdAt: metadata?.createdAt ? new Date(metadata.createdAt) : undefined,
     metadata: { custom: metadata } };
 }

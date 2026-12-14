@@ -124,6 +124,17 @@
   .conversation-message[data-quote-target], .conversation-message [data-quote-target] { animation: none; }
 }
 .message-body:empty, .message-meta:empty { display: none; }
+.conversation-message .page-screenshot {
+  margin: .5rem 0 .2rem;
+
+  img {
+    display: block;
+    max-inline-size: 100%;
+    max-block-size: 22rem;
+    border-radius: 8px;
+    object-fit: contain;
+  }
+}
 .message-meta {
   display: flex;
   align-items: center;

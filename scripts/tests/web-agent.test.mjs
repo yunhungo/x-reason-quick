@@ -262,6 +262,26 @@ test('task tabs resolve only same-origin routes, including the original port', (
   assert.equal(taskTabURL(source, 'javascript:void(0)'), null);
 });
 
+test('screenshot bytes reach visual tool outputs without leaking into text-only requests or chat history', async () => {
+  const image = 'data:image/jpeg;base64,AAAA';
+  const output = { image, detail: '截图' };
+  const textTool = createPageTools(null, null).capturePageScreenshot;
+  const visionTool = createPageTools(null, null, true).capturePageScreenshot;
+  assert.equal((await textTool.toModelOutput({ output })).type, 'text');
+  assert.ok(!JSON.stringify(await textTool.toModelOutput({ output })).includes('AAAA'));
+  assert.deepEqual((await visionTool.toModelOutput({ output })).value[1],
+    { type: 'image-data', data: 'AAAA', mediaType: 'image/jpeg' });
+  const messages = [{ id: 'a', role: 'assistant', parts: [
+    { type: 'text', text: '已截图' },
+    { type: 'tool-capturePageScreenshot', toolCallId: 's', state: 'output-available', input: { showInReply: true }, output },
+  ] }];
+  const [{ metadata: { browserSteps: [step] } }] = createTranscript()(messages);
+  assert.equal(step.screenshot, image);
+  assert.equal(step.showInReply, true);
+  const saved = transcript(messages);
+  assert.ok(!JSON.stringify(saved).includes(image));
+});
+
 test('drafts work before observation and page reads stay pinned without a per-tool call cap', async (t) => {
   const target = { tabId: 7, documentId: 'current-page', url: 'https://example.com/article?private=1' };
   const source = { id: target.tabId, url: target.url, host: 'example.com' };

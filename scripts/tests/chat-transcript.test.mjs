@@ -19,6 +19,7 @@ after(() => server.close());
 const { createTranscript, outgoingParts, retryQuestionMessages, toThreadMessage, transcript } =
   await server.ssrLoadModule('/extension/workspace/chat-transcript.ts');
 const { contextMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
+const { browserPayloadForDisplay, browserStepTarget } = await server.ssrLoadModule('/extension/workspace/browser-trace.ts');
 const { historyPrefix, loadHistory, parseHistory, saveHistory } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
 const { createSearchActivity, searchActivityUpdate, searchStepsSchema } =
   await server.ssrLoadModule('/extension/workspace/search-activity.ts');
@@ -107,6 +108,94 @@ test('retry keeps structured quotes and clean parts and clears only transient er
   assert.equal(next[1].metadata.outcome, undefined);
   assert.equal(next[1].metadata.createdAt, 123);
   assert.equal(failed.metadata.failure, '请求失败');
+});
+
+test('browser commands show approval live and persist the actual outcome without field values', () => {
+  const input = { fields: [{ name: '名称', value: 'fixture-private-value' }] };
+  const tool = { type: 'tool-fillPageFields', toolCallId: 'command-1', input };
+  const pending = { id: 'reply', role: 'assistant', parts: [{ ...tool, state: 'approval-requested', approval: { id: 'approve' } }] };
+  const [liveStep] = createTranscript()([pending])[0].metadata.browserSteps;
+  assert.equal(liveStep.state, 'waiting');
+  assert.deepEqual(transcript([pending]), []);
+
+  const complete = { ...pending, parts: [{ ...tool, state: 'output-available',
+    output: { status: 'verified', applied: 1, detail: '已验证网页字段。' } }] };
+  const [message] = stored([complete]);
+  const [step] = toThreadMessage(message).metadata.custom.browserSteps;
+  assert.deepEqual([step.tool, step.state, step.result], ['fillPageFields', 'success', '已验证网页字段。']);
+  assert.deepEqual(JSON.parse(step.parameters), { fields: [{ name: '名称', value: '[输入值已隐藏]' }] });
+  assert.deepEqual(JSON.parse(step.response), complete.parts[0].output);
+  assert.doesNotMatch(JSON.stringify(message), /fixture-private-value/);
+});
+
+test('browser steps retain script code and structured returns, with screenshot bytes available only live', () => {
+  const code = 'page.hide("#promo");';
+  const screenshot = 'data:image/jpeg;base64,fixtureImage';
+  const message = { id: 'reply', role: 'assistant', parts: [
+    { type: 'tool-runPageScript', toolCallId: 'run', state: 'output-available', input: { scriptId: 'draft' },
+      output: { scriptId: 'draft', status: 'applied', code, report: { changedElements: 2 } } },
+    { type: 'tool-capturePageScreenshot', toolCallId: 'capture', state: 'output-available', input: { selector: '#article' },
+      output: { image: screenshot, detail: '已截取元素的可见区域。' } },
+  ] };
+  const [live] = createTranscript()([message]);
+  assert.equal(live.metadata.browserSteps[1].screenshot, screenshot);
+  const [saved] = stored([message]);
+  const [script, capture] = saved.metadata.browserSteps;
+  assert.equal(script.code, code);
+  assert.deepEqual(JSON.parse(script.response), { status: 'applied', report: { changedElements: 2 } });
+  assert.equal(browserPayloadForDisplay(script.parameters), undefined);
+  assert.deepEqual(JSON.parse(capture.response), { detail: '已截取元素的可见区域。' });
+  assert.doesNotMatch(JSON.stringify(saved), /fixtureImage/);
+});
+
+test('collapsed browser steps identify targets without exposing input values or claiming an unnecessary click', () => {
+  const reply = { id: 'reply', role: 'assistant', parts: [
+    { type: 'tool-fillPageFields', toolCallId: 'fill', state: 'output-available',
+      input: { fields: [{ name: '名称', value: 'secret' }, { name: '地区', value: 'secret' }] },
+      output: { status: 'needs-user', detail: '请在网页上自行处理。' } },
+    { type: 'tool-clickPageElement', toolCallId: 'click', state: 'output-available',
+      input: { name: '继续', ref: 'hidden' }, output: { status: 'already-met', dispatched: false } },
+  ] };
+  for (const [message] of [createTranscript()([reply]), stored([reply])]) {
+    const [fill, click] = message.metadata.browserSteps;
+    assert.equal(fill.state, 'needs-user');
+    assert.equal(browserStepTarget(fill), '名称、地区');
+    assert.equal(click.state, 'already-met');
+    assert.equal(browserStepTarget(click), '继续');
+    assert.equal(click.verified, undefined);
+    assert.equal(browserStepTarget({ ...click, parameters: '{"name":"cut off…' }), undefined);
+  }
+});
+
+test('older browser steps without a structured return remain readable', () => {
+  const [message] = stored([{ id: 'old', role: 'assistant', parts: [], metadata: { browserSteps: [
+    { id: 'call', tool: 'clickPageElement', label: '点击 · 菜单', state: 'success',
+      parameters: '{"ref":"element-ref","name":"菜单"}', result: '已达到预期结果。' },
+  ] } }]);
+  assert.equal(message.metadata.browserSteps[0].result, '已达到预期结果。');
+  assert.deepEqual(JSON.parse(browserPayloadForDisplay(message.metadata.browserSteps[0].parameters)), { name: '菜单' });
+  assert.equal(browserPayloadForDisplay('{"scriptId":"draft"}'), undefined);
+  assert.doesNotMatch(browserPayloadForDisplay('{\n  "name": "菜单",\n  "ref": "element-ref",\n  "selector": "\n…'), /element-ref/);
+});
+
+test('browser steps and script artifacts stay between the text parts in live and saved replies', () => {
+  const draft = { id: crypto.randomUUID(), name: '夜间主题', code: 'page.hide("#promo");',
+    origin: 'https://example.org', path: '/' };
+  const messages = [{ id: 'ordered-reply', role: 'assistant', parts: [
+    { type: 'text', text: '我先查看网页。' },
+    { type: 'tool-inspectPage', toolCallId: 'inspect', state: 'output-available', input: { query: '' },
+      output: { elements: [] } },
+    { type: 'tool-proposePageScript', toolCallId: 'generate', state: 'output-available', input: { name: draft.name, code: draft.code },
+      output: { draft } },
+    { type: 'text', text: '脚本已经生成。' },
+  ] }];
+  for (const [message] of [createTranscript()(messages), stored(messages)]) {
+    const { content, metadata } = toThreadMessage(message);
+    assert.deepEqual(content.map((part) => part.type), ['text', 'data', 'text']);
+    assert.deepEqual(content[1].data.map(({ tool, draftId }) => [tool, draftId]),
+      [['inspectPage', undefined], ['proposePageScript', draft.id]]);
+    assert.deepEqual(metadata.custom.pageScripts, [draft]);
+  }
 });
 
 test('text attachments retain original size, duplicate names and literal content through storage and preview', async () => {

@@ -72,7 +72,7 @@ export function transportMessages(messages: WorkspaceMessage[], options: Request
     for (const draft of drafts) previous?.set(draft.id, draft);
     if (drafts.length && showDrafts) parts.push({ type: 'text', text: `先前为此页面提议的脚本：\n${JSON.stringify(drafts.map(({ id, name }) => ({ id, name })))}` });
     if (!parts.length) return [];
-    const { searchSteps: _localSteps, pageScripts: _localScripts, ...metadata } = message.metadata ?? {};
+    const { searchSteps: _localSteps, pageScripts: _localScripts, browserSteps: _localBrowserSteps, ...metadata } = message.metadata ?? {};
     return [{ ...message, metadata, parts }];
   });
 }

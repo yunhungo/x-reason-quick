@@ -10,6 +10,9 @@ import { ChatTime } from '@/extension/workspace/ChatTime/ChatTime';
 import { MarkdownContent } from '@/extension/workspace/MarkdownContent/MarkdownContent';
 import { MessageReasoning } from '@/extension/workspace/MessageReasoning/MessageReasoning';
 import { MessageSearchActivity } from '@/extension/workspace/MessageSearchActivity/MessageSearchActivity';
+import { BrowserTrace } from '@/extension/workspace/BrowserTrace/BrowserTrace';
+import { browserToolTitle, browserTracePart } from '@/extension/workspace/browser-trace';
+import type { BrowserTrace as BrowserSteps } from '@/extension/workspace/browser-trace';
 import { MessageUsagePopover } from '@/extension/workspace/MessageUsagePopover/MessageUsagePopover';
 import { WorkspaceIcon } from '@/extension/workspace/WorkspaceIcon/WorkspaceIcon';
 import type { MessageMetadata, MessageQuote } from '@/extension/workspace/conversation-history';
@@ -38,6 +41,7 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   // The transcript adapter supplies validated custom metadata.
   const quotes = useAuiState((s) => role === 'user' ? s.message.metadata.custom.quotes as MessageMetadata['quotes'] : undefined);
   const pageScripts = useAuiState((s) => role === 'assistant' ? s.message.metadata.custom.pageScripts as MessageMetadata['pageScripts'] : undefined);
+  const browserSteps = useAuiState((s) => role === 'assistant' ? s.message.metadata.custom.browserSteps as BrowserSteps | undefined : undefined);
   const createdAt = useAuiState((s) => s.message.metadata.custom.createdAt);
   const searchUnavailable = useAuiState((s) => s.message.metadata.custom.searchUnavailable === true);
   const contextStart = useAuiState((s) => s.message.metadata.custom.contextStart === true);
@@ -53,13 +57,21 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   const copied = useAuiState((s) => s.message.isCopied);
   const hasAnswer = useAuiState((s) => s.message.content.some((part) => part.type === 'text' && Boolean(part.text.trim())));
   const user = role === 'user';
+  const [showSteps, setShowSteps] = useState(false);
+  const lastStep = browserSteps?.at(-1);
+  const waiting = lastStep?.state === 'waiting';
+  const hasPlan = browserSteps?.some((step) => step.plan);
+  const traceLabel = showSteps ? '收起记录' : waiting && hasPlan ? '查看计划' : '操作记录';
+  const pendingOnly = waiting && !hasPlan && !hasAnswer && !pageScripts?.length;
   const [selectCitations] = useState(createCitationSelector);
   const citations = useAuiState((s) => selectCitations(s.message.content));
-
   const body = <div className='message-body'>
       {!user && <MessageSearchActivity />}
       <MessagePrimitive.Parts>
       {({ part }) => {
+        if (part.type === 'data' && part.name === browserTracePart) {
+          return <BrowserTrace items={part.data as BrowserSteps} />;
+        }
         if (part.type === 'reasoning' && !user) {
           return <MessageReasoning text={part.text} streaming={part.status.type === 'running'} />;
         }
@@ -73,7 +85,8 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
   </div>;
 
   return <MessagePrimitive.Root className='conversation-message' role='group' aria-label={user ? '你' : '助手'}
-    data-role={role} data-message-id={messageId} data-settled={!running || undefined} tabIndex={-1}>
+    data-role={role} data-message-id={messageId} data-settled={!running || undefined} tabIndex={-1}
+    data-trace-open={showSteps || undefined} data-pending-only={pendingOnly || undefined}>
     {user && <div className='chat-files message-files'><MessagePrimitive.Attachments>{() => <ChatAttachment />}</MessagePrimitive.Attachments></div>}
     {user ? <div className='user-message-content'>
       {quotes && quotes.length > 0 && <div className='message-quotes' role='group' aria-label='引用内容'>
@@ -81,15 +94,35 @@ export const ConversationMessage = memo(function ConversationMessage({ role, pri
       </div>}
       {body}
     </div> : body}
-    {!user && (isLast || pageScripts?.length) ? <PageScriptCards messageId={messageId} drafts={pageScripts} /> : null}
     {!user && hasAnswer && <MessageCitations citations={citations} />}
+    {!user && (isLast || pageScripts?.length) ? <PageScriptCards messageId={messageId} drafts={pageScripts} /> : null}
+    {browserSteps?.map(({ id, screenshot, showInReply }) => screenshot && showInReply ? <figure key={id} className='page-screenshot'>
+      <img src={screenshot} alt='网页截图' />
+    </figure> : null)}
     <footer className='message-meta'>
-      {typeof createdAt === 'number' && <ChatTime value={createdAt} />}
+      {lastStep && running && lastStep.state === 'running' && <span role='status' className='browser-trace-progress'>
+        正在{browserToolTitle(lastStep.tool)}…
+      </span>}
+      {lastStep && !running && !pendingOnly && <button type='button' className='quiet-control browser-trace-toggle'
+        aria-expanded={showSteps} onClick={(event) => {
+          const button = event.currentTarget;
+          setShowSteps(!showSteps);
+          if (!showSteps) requestAnimationFrame(() => {
+            const feed = button.closest('.conversation-feed');
+            const anchor = button.closest('.conversation-message');
+            const boundary = feed?.querySelector('.composer-prompt, .web-script-save, .resume-task') ?? feed?.querySelector('.composer-shell');
+            if (!feed || !anchor || !boundary) return;
+            const covered = button.getBoundingClientRect().bottom - boundary.getBoundingClientRect().top;
+            const available = anchor.getBoundingClientRect().top - (feed.querySelector('.conversation-bar')?.getBoundingClientRect().bottom ?? 0);
+            if (covered > 0 && available > 0) feed.scrollBy(0, Math.min(covered + 12, available));
+          });
+        }}>{traceLabel}<WorkspaceIcon name='chevron-down' /></button>}
+      {!lastStep && typeof createdAt === 'number' && <ChatTime value={createdAt} />}
       {searchUnavailable && <span>当前接口不支持搜索，本条为普通回复</span>}
       {noSearchSources && !running && <span>服务未返回搜索来源</span>}
       {contextStart && <span>上下文从此开始</span>}
       {typeof outcome === 'string' && <span>{outcomes[outcome]}</span>}
-      {!user && !running && <ActionBarPrimitive.Root className='message-actions' hideWhenRunning>
+      {!user && !running && !waiting && <ActionBarPrimitive.Root className='message-actions' hideWhenRunning>
         {hasAnswer && <ActionBarPrimitive.Copy className='message-copy icon-control quiet-control'
           aria-label={copied ? '已复制' : '复制回复'} title={copied ? '已复制' : '复制回复'}>
           <WorkspaceIcon name={copied ? 'check' : 'copy'} />

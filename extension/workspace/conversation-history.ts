@@ -5,6 +5,7 @@
  */
 import { chatStore } from '@/extension/chat-host.js';
 import { z } from 'zod';
+import { browserTraceSchema } from './browser-trace';
 import { scriptDraftSchema, scriptReferenceSchema } from '@/extension/web-agent/script-contract';
 import { isChatId, legacyChatId } from '@/extension/workspace-service.js';
 import { connectionSchema, serviceTierSchema, thinkingLevelSchema } from './config';
@@ -33,6 +34,7 @@ export const messageMetadata = z.object({
   quotes: messageQuotesSchema,
   scriptReference: scriptReferenceSchema.optional().catch(undefined),
   pageScripts: z.array(scriptDraftSchema).optional().catch(undefined),
+  browserSteps: browserTraceSchema.optional().catch(undefined),
   contextStart: z.literal(true).optional(),
   searchUnavailable: z.literal(true).optional(),
   searchRequested: z.literal(true).optional(),
@@ -83,7 +85,7 @@ const historyMessage = z.object({
   parts: z.array(historyPart),
   metadata: messageMetadata.optional(),
 }).refine(({ role, parts, metadata }) => parts.length > 0 ||
-  (role === 'assistant' && (hasSearchActivity(metadata) || Boolean(metadata?.pageScripts?.length))));
+  (role === 'assistant' && (hasSearchActivity(metadata) || Boolean(metadata?.pageScripts?.length || metadata?.browserSteps?.length))));
 const historyRecord = z.object({
   id: z.uuid(),
   profileId: z.string().refine(isChatId).default(legacyChatId),
