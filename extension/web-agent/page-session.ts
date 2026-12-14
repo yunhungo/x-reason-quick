@@ -20,13 +20,13 @@ import { pageURL } from './script-contract';
 export function createPageSession(initial: PageTarget | null, tabs?: ReturnType<typeof createPageTabs>) {
   let current = initial;
   const observed = new Map<string, { selector: string; target: PageTarget }>();
-  async function inspect(query: string, selector?: string, signal?: AbortSignal, view: PageView = 'read') {
+  async function inspect(query: string, selector?: string, signal?: AbortSignal, view: PageView = 'read', selectors: string[] = []) {
     signal?.throwIfAborted();
     const document = current;
     if (!document) return { error: pageChanged };
     const [frame] = await chrome.scripting.executeScript({
       target: injectionTarget(document), world: 'ISOLATED', func: snapshotPage,
-      args: [document.url, query, selector ?? '', view, snapshotLimits],
+      args: [document.url, query, selector ?? '', view, snapshotLimits, selectors],
     }).catch(() => []);
     signal?.throwIfAborted();
     if (current !== document) return { error: pageChanged };

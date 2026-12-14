@@ -8,7 +8,7 @@ import { z } from 'zod';
 import { pageChanged } from './page-target';
 import type { PageTarget } from './page-target';
 import { createPageSession } from './page-session';
-import { queryLength, querySnapshot } from './page-query';
+import { preparePageQuery, queryLength, querySnapshot } from './page-query';
 import { capturePageImage } from './page-capture';
 import type { ShowScreenshotAccess } from './page-capture';
 import { matchesPage, pageURL, scriptDraftInput, scriptDraftSchema, styleProperties } from './script-contract';
@@ -126,18 +126,22 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
         query: z.string().trim().max(200).optional().describe('关键词，空串概览。只加载 include 时省略。'),
         selector: z.string().trim().min(1).max(220).optional().describe('已知的 CSS 选择器，直接读取匹配元素。'),
         script: z.string().trim().min(1).max(queryLength).optional().describe(
-          '批量查询优先用只读 JS，仅返回结果。例 const a=page.elements.filter(e=>e.name); return a.slice(0,5).map(e=>e.name) 支持 find/some/reduce/toSorted/includes。无 DOM。'),
+          '多处读取用只读 JS 一次汇总。例 return {titles:page.select("h2").map(x=>x.name),images:page.select("article img").map(x=>x.src)}。最多8组固定CSS，勿同时传query/selector。也可筛选page.elements。'),
       }),
       execute: async ({ query, selector, view, include, script }, { abortSignal }) => {
         const document = session.target();
         if (document && await readSiteMode(document.url) === 'block') return { error: '本站的网页 Agent 已停用。' };
         const selected = capabilities.observe(view, include);
         if (include && query === undefined && !selector && !view && script === undefined) return { requested: include };
-        const snapshot = await session.inspect(query ?? '', selector, abortSignal, selected);
+        const program = script === undefined ? undefined : preparePageQuery(script);
+        if (program && 'error' in program) return program;
+        if (program?.selectors.length && (query?.trim() || selector))
+          return { error: '使用 page.select 时请把选择器全部写在脚本内。' };
+        const snapshot = await session.inspect(query ?? '', selector, abortSignal, selected, program?.selectors);
         if ('error' in snapshot) return snapshot;
-        const { scope: _scope, ...page } = snapshot;
-        const result = script === undefined ? snapshot : {
-          ...querySnapshot(script, page), ...(snapshot.truncated && { truncated: true }),
+        const { scope: _scope, matches, ...page } = snapshot;
+        const result = !program ? snapshot : {
+          ...querySnapshot(program, page, matches), ...(snapshot.truncated && { truncated: true }),
         };
         if (context.task && document && session.target() === document && !('error' in result)) {
           const goal = await context.task.observe((check) => session.verify(check, abortSignal), true);

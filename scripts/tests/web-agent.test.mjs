@@ -779,6 +779,29 @@ test('compact requests start exactly at 90%, retaining the current tool exchange
   assert.equal(modelWindow('unknown').fallback, true);
 });
 
+test('a JS query reads several selectors once and sends only the requested projection', async (t) => {
+  const source = { id: 7, url: 'https://example.com/article', host: 'example.com' };
+  const target = { tabId: 7, documentId: 'current-page', url: source.url };
+  const previous = globalThis.chrome;
+  const calls = [];
+  globalThis.chrome = { scripting: { executeScript: async (options) => {
+    calls.push(options.args.at(-1));
+    return [{ result: { scope: 'local', matches: [[0, 2], [1], []], elements: [
+      { name: '首篇', selector: 'h2' }, { src: 'https://example.com/cat.png', alt: '猫' }, { name: '次篇' },
+    ] } }];
+  } } };
+  t.after(() => { if (previous === undefined) delete globalThis.chrome; else globalThis.chrome = previous; });
+  const inspect = createPageTools(source, target).inspectPage;
+  const script = 'const titles=page.select("h2");return {first:titles[0].name,count:page.select("h2").length,picture:page.select("img")[0].src,missing:page.select(".missing").length}';
+  assert.deepEqual(await inspect.execute({ script }, {}),
+    { result: { first: '首篇', count: 2, picture: 'https://example.com/cat.png', missing: 0 } });
+  assert.deepEqual(calls, [['h2', 'img', '.missing']]);
+  for (const input of [{ script, selector: 'h2' }, { script: 'page.select(page.title)' }, { script: 'page.select("")' },
+    { script: Array.from({ length: 9 }, (_, i) => 'page.select(".row' + i + '")').join(';') }])
+    assert.ok((await inspect.execute(input, {})).error);
+  assert.equal(calls.length, 1);
+});
+
 test('local JS projects only requested fields, bounds work, and has no host or DOM access', () => {
   const data = { elements: [{ name: 'a', count: 2 }, { name: 'b', count: 3 }], title: 'not requested' };
   const copy = JSON.stringify(data);

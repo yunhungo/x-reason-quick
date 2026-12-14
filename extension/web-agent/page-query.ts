@@ -4,7 +4,7 @@
  * @author yunhungo
  */
 import { parse } from 'acorn';
-import type { Expression } from 'acorn';
+import type { Expression, Program } from 'acorn';
 import type { JSONValue } from 'ai';
 
 export const queryLength = 1600;
@@ -45,9 +45,42 @@ function resultValue(result: unknown): JSONValue {
 
 type Bindings = Map<string, unknown>;
 
-// This interpreter has no global scope, dynamic member calls, code generation or mutable bindings.
-export function querySnapshot(script: string, page: object): { result: JSONValue } | { error: string } {
+type PageQuery = { program: Program; selectors: string[] };
+
+// Plan all literal reads before contacting the tab. Even calls inside a map
+// reuse the same rows and cannot generate extra page reads at runtime.
+export function preparePageQuery(script: string): PageQuery | { error: string } {
   if (!script.trim() || script.length > queryLength) return { error: '请提供简短的 JS 查询。' };
+  const selectors = new Set<string>();
+  try {
+    const program = parse(script, { ecmaVersion: 2022, allowReturnOutsideFunction: true });
+    const pending: unknown[] = [program];
+    while (pending.length) {
+      const node = pending.pop();
+      if (!node || typeof node !== 'object') continue;
+      if ('type' in node && node.type === 'CallExpression') {
+        const { callee, arguments: args } = node as Extract<Expression, { type: 'CallExpression' }>;
+        if (callee.type === 'MemberExpression' && !callee.computed && callee.object.type === 'Identifier' &&
+            callee.object.name === 'page' && callee.property.type === 'Identifier' && callee.property.name === 'select') {
+          const css = args[0]?.type === 'Literal' && args[0].value;
+          if (args.length !== 1 || typeof css !== 'string' || !css.trim() || css.length > 220)
+            return { error: 'page.select 需要一个固定的 CSS 选择器字符串。' };
+          selectors.add(css);
+          if (selectors.size > 8) return { error: '请将一次查询合并为最多 8 组选择器。' };
+        }
+      }
+      pending.push(...Object.values(node).reverse());
+    }
+    return { program, selectors: [...selectors] };
+  } catch { return { error: 'JS 查询语法错误，请检查表达式。' }; }
+}
+
+// This interpreter has no global scope, dynamic member calls, code generation or mutable bindings.
+export function querySnapshot(script: string | PageQuery, page: object, groups?: number[][]): { result: JSONValue } | { error: string } {
+  const query = typeof script === 'string' ? preparePageQuery(script) : script;
+  if ('error' in query) return query;
+  const elements: unknown[] = 'elements' in page && Array.isArray(page.elements) ? page.elements : [];
+  const selected = new Map(query.selectors.map((css, i) => [css, groups?.[i]?.map((index) => elements[index])]));
   let work = 50_000;
   function charge(units = 1) {
     work -= units;
@@ -127,6 +160,8 @@ export function querySnapshot(script: string, page: object): { result: JSONValue
         const method = member.property.name;
         const value = read(member.object);
         const [first, second] = node.arguments;
+        if (method === 'select' && value === page && first?.type === 'Literal' && typeof first.value === 'string' && !second)
+          return selected.get(first.value) ?? invalid();
         const arg = (input: typeof first) => input.type === 'SpreadElement' ? invalid() : read(input);
         if (typeof value === 'string') {
           charge(value.length);
@@ -172,7 +207,7 @@ export function querySnapshot(script: string, page: object): { result: JSONValue
     }
   }
   try {
-    const { body } = parse(script, { ecmaVersion: 2022, allowReturnOutsideFunction: true });
+    const body = query.program.body.slice();
     const env: Bindings = new Map([['page', page]]);
     const last = body.pop();
     for (const statement of body) {

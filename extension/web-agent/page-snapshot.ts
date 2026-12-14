@@ -26,7 +26,8 @@ export const snapshotLimits = {
 };
 
 // Chrome serializes the function without its module scope. Pass the limits explicitly.
-export function snapshotPage(expectedURL: string, query: string, selector: string, view: PageView, limits: typeof snapshotLimits) {
+export function snapshotPage(expectedURL: string, query: string, selector: string, view: PageView,
+  limits: typeof snapshotLimits, selectors: string[] = []) {
   if (location.href !== expectedURL || !document.body) return { error: '来源网页已变化，请重新发起请求。' };
 
   const excluded = 'script, style, template, noscript, iframe, [hidden], [inert], [aria-hidden="true"], [contenteditable], [data-dsquick], input[type="hidden"]';
@@ -59,12 +60,16 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
   const controls = view === 'controls' || view === 'form';
   const term = query.trim().toLowerCase();
   let selected: NodeListOf<Element> | undefined;
+  const groups: NodeListOf<Element>[] = [];
+  for (const css of selectors) {
+    try { groups.push(document.querySelectorAll(css)); } catch { return { error: `CSS 选择器无效：${css}` }; }
+  }
   if (selector || term) {
     try { selected = document.querySelectorAll(selector || query); } catch {
       if (selector) return { error: 'CSS 选择器无效。' };
     }
   }
-  const exactQuery = Boolean(selector || selected?.length);
+  const exactQuery = Boolean(groups.length || selector || selected?.length);
   const candidates: { element: Element; name: string; adHint: boolean; rank: number }[] = [];
   const byElement = new Set<Element>();
   function collect(element: Element, exact = false, related = false) {
@@ -106,7 +111,13 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
     const rank = styles ? (adHint ? 3 : landmark ? 2 : 1) : field && view === 'form' ? 3 : actionable || heading ? 2 : 1;
     candidates.push({ element, name, adHint, rank: related ? 0 : exact ? 4 : rank });
   }
-  for (let i = 0; selected && i < Math.min(limits.selectorMatches, selected.length); i++) collect(selected[i], true);
+  // Interleave groups so one broad selector cannot crowd out the other targets.
+  const selectedGroups = selected ? [selected] : groups;
+  const groupSize = Math.max(0, ...selectedGroups.map((nodes) => nodes.length));
+  for (let i = 0; i < Math.min(limits.selectorMatches, groupSize); i++) {
+    for (const nodes of selectedGroups) if (i < nodes.length) collect(nodes[i], true);
+    if (candidates.length > limits.targeted) break;
+  }
   let visited = 0;
   if (!exactQuery) {
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT, {
@@ -156,7 +167,7 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
     return id;
   }
   const limit = term || exactQuery ? limits.targeted : styles ? limits.styles : controls ? limits.controls : limits.headings;
-  let truncated = visited > limits.visitedNodes || candidates.length > limit || Boolean(selected && selected.length > limits.selectorMatches);
+  let truncated = visited > limits.visitedNodes || candidates.length > limit || groupSize > limits.selectorMatches;
   let optionsLeft = limits.totalOptions;
   function optionsFor(element: Element) {
     if (!(element instanceof HTMLSelectElement) || styles) return;
@@ -179,13 +190,38 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
     if (count > 2) truncated = true;
     return count <= 2;
   });
-  const elements = selectedRows.slice(0, limit).map(({ element, name, adHint }) => {
+  const rows = selectedRows.slice(0, limit);
+  function groupMatches() {
+    const indices = new Map(rows.map(({ element }, index) => [element, index]));
+    return groups.map((nodes) => {
+      const found: number[] = [];
+      for (let i = 0; i < Math.min(limits.selectorMatches, nodes.length); i++) {
+        const index = indices.get(nodes[i]);
+        if (index !== undefined) found.push(index);
+      }
+      return found;
+    });
+  }
+  function imageInfo(image: HTMLImageElement) {
+    const src = image.currentSrc || image.src;
+    let url: URL | undefined;
+    if (/^https?:\/\//i.test(src) && src.length <= 8192) {
+      try { url = new URL(src); } catch { /* A malformed URL must not lose the other results. */ }
+    }
+    return {
+      src: url && url.pathname.length <= 1000 ? url.origin + url.pathname : undefined,
+      alt: clean(image.alt, 140) || undefined,
+      width: image.naturalWidth || undefined, height: image.naturalHeight || undefined,
+    };
+  }
+  const elements = rows.map(({ element, name, adHint }) => {
     const style = styles ? getComputedStyle(element) : undefined;
     const parent = element.parentElement;
     return {
       tag: element.localName,
       role: clean(element.getAttribute('role'), 50) || undefined,
       name: name || undefined,
+      ...(exactQuery && element instanceof HTMLImageElement && imageInfo(element)),
       field: element instanceof HTMLInputElement ? element.type
         : element.matches('select, textarea') ? element.localName : undefined,
       options: optionsFor(element),
@@ -235,6 +271,7 @@ export function snapshotPage(expectedURL: string, query: string, selector: strin
     title: clean(document.title, 160),
     palette,
     elements,
+    ...(groups.length && { matches: groupMatches() }),
     excerpt: excerpt.slice(0, limits.excerpt) || undefined,
     truncated: truncated || undefined,
   };
