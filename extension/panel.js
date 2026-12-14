@@ -423,7 +423,7 @@ async function capture(type) {
       return;
     }
     const actions = workspaceActions.querySelector(`[data-chat-actions="${CSS.escape(service)}"]`);
-    const target = { service, type, actions, attach: actions?.attachCapture };
+    const target = { id: crypto.randomUUID(), service, type, actions, attach: actions?.attachCapture };
     requesting = target;
     try {
       if (actions && !target.attach) {
@@ -439,14 +439,16 @@ async function capture(type) {
       }
       if (requesting !== target || service !== target.service) return;
       selecting = type === 'pick';
-      const result = await request(type);
+      const result = await request(type, { captureId: target.id });
       if (result.payload && requesting === target) {
-        requesting = null;
         selecting = false;
         await attachCapture(target, { type: 'text/plain', text: result.payload.text });
+        if (requesting === target) requesting = null;
       }
     } catch (error) {
-      if (requesting === target) { requesting = null; selecting = false; }
+      if (requesting !== target) return;
+      requesting = null;
+      selecting = false;
       throw error;
     }
   });
@@ -491,12 +493,17 @@ if (floating) {
 document.querySelector('#close').hidden = !floating;
 document.querySelector('#close').onclick = () =>
   act(() => request('hide-floating'));
-function cancelSelection() {
+function cancelSelection({ stopPicker = true } = {}) {
+  const captureId = requesting?.id;
   requesting = null;
   if (!selecting) return;
   selecting = false;
-  act(() => request('cancel-pick'));
+  if (stopPicker) act(() => request('cancel-pick', { captureId }));
 }
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  // The panel survives a reload, but the previous document's picker cannot reply.
+  if (tabId === sourceTab && change.status === 'loading') cancelSelection({ stopPicker: false });
+});
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape' || event.defaultPrevented) return;
   if (pointer) {
@@ -637,6 +644,7 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   }
   if (
     !requesting ||
+    message.captureId !== requesting.id ||
     sender.id !== chrome.runtime.id ||
     sender.tab?.id !== sourceTab ||
     sender.frameId !== 0 ||

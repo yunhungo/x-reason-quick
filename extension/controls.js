@@ -9,8 +9,15 @@ import {
   saveAppearance,
 } from './appearance.js';
 import { configureFixedPanel, openFixedPanel } from './panel-opening.js';
+import { sourceTabAccess } from './source-tab-access.js';
 
 const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+if (tab?.id) {
+  void chrome.runtime.sendMessage({ type: sourceTabAccess, tabId: tab.id }).then(
+    (handled) => { if (handled === true) window.close(); },
+    () => {},
+  );
+}
 const settings = await chrome.storage.local.get(['mode', 'theme']);
 const mode = document.querySelector('#mode');
 const theme = document.querySelector('#appearance');

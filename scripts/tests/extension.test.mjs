@@ -10,6 +10,7 @@ import vm from 'node:vm';
 import * as windowLayout from '../../shared/window-layout.js';
 const panelOpening = await import('../../extension/panel-opening.js');
 const selection = await import('../../extension/page-selection.js');
+const { sourceTabAccess } = await import('../../extension/source-tab-access.js');
 const authContract = await import('../../extension/auth-session.js');
 const { chatSettingsUrl, workspaceUrl } = await import('../../extension/workspace-service.js');
 const testChatId = 'workspace:3198104a-7d40-4915-b0a6-08036cb211d8';
@@ -18,6 +19,7 @@ const workerSource = (
 )
   .replace(/^import[\s\S]*?from '\.\/auth-session\.js';\s*/m, '')
   .replace(/^import .*panel-opening.js';\s*/m, '')
+  .replace(/^import .*source-tab-access.js';\s*/m, '')
   .replace(/^import .*page-selection.js';\s*/m, '')
   .replace(/^import .*provider-(?:sessions|catalog|routes).js';\s*/gm, '')
   .replace(/^import .*from '\.\/(?:api-keys|workspace-service|window-layout)\.js';\s*/gm, '')
@@ -143,6 +145,7 @@ function worker(selectedText = '', pagePayload, send = () => {}) {
     createProviderSessions: () => ({ sourceFor: async (id) => id }),
     getChat: async (id) => id === testChatId ? { id } : null,
     chatSettingsUrl, workspaceUrl,
+    sourceTabAccess,
     providers: [],
     restorableUrl: () => null,
     chrome,
@@ -1376,6 +1379,7 @@ test('popup opens fixed panels inside the click before settings or worker messag
     ...panelOpening,
     setTimeout,
     clearTimeout,
+    sourceTabAccess,
   });
   appearanceChanged({ theme: { newValue: 'dark' } }, 'local');
   assert.equal(element('#appearance').value, 'dark');
@@ -1439,7 +1443,9 @@ test('the shortcut toggles the same chat without adding a floating page button',
 test('clicking a page control exits element capture and keeps the original click', () => {
   const context = sourceContext();
   context.message('show-floating');
-  context.message('pick');
+  context.message('pick', { captureId: 'current-pick' });
+  context.message('cancel-pick', { captureId: 'previous-pick' });
+  assert.equal(context.listeners.get('pointerdown').size > 0, true);
   context.setHovered({
     closest(selector) {
       return selector.startsWith('button') ? this : null;
@@ -1454,6 +1460,7 @@ test('clicking a page control exits element capture and keeps the original click
   assert.equal(context.listeners.get('click').size, 0);
   assert.equal(context.box.inert, false);
   assert.equal(context.sent.at(-1).type, 'capture-cancelled');
+  assert.equal(context.sent.at(-1).captureId, 'current-pick');
 });
 
 test('embedded website switches both ways only for trusted panel theme messages', () => {

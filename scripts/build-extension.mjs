@@ -23,6 +23,7 @@ for (const file of [
   'settings.js',
   'workspace-service.js',
   'workspace-settings.js',
+  'source-tab-access.js',
   'api-keys.js',
   'api-providers.js',
   'chat-host.js',

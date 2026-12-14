@@ -10,6 +10,7 @@ import {
   validVault,
 } from './auth-session.js';
 import { openFixedPanel } from './panel-opening.js';
+import { sourceTabAccess } from './source-tab-access.js';
 import { readPageSelection } from './page-selection.js';
 import { createProviderSessions } from './provider-sessions.js';
 import { providers } from './provider-catalog.js';
@@ -321,6 +322,9 @@ chrome.commands.onCommand.addListener(async (command, eventTab) => {
   const tab =
     eventTab ||
     (await chrome.tabs.query({ active: true, currentWindow: true }))[0];
+  if (tab?.id && /^https?:/.test(tab.url || '')) {
+    void chrome.runtime.sendMessage({ type: sourceTabAccess, tabId: tab.id }).catch(() => {});
+  }
   try {
     if (command === 'cycle-provider') {
       await openServicePicker(tab);
@@ -373,7 +377,7 @@ async function saveQuickAnchor(preset) {
   });
 }
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
-  if (['capture', 'capture-cancelled', 'dsquick-web-script'].includes(message?.type)) return;
+  if (['capture', 'capture-cancelled', 'dsquick-web-script', sourceTabAccess].includes(message?.type)) return;
   const run = async () => {
     if (
       ['auth-connect', 'auth-forget', 'auth-client-status'].includes(

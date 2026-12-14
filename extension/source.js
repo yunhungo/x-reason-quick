@@ -379,6 +379,7 @@ import {
   window.visualViewport?.addEventListener('resize', viewportChanged);
   window.visualViewport?.addEventListener('scroll', viewportChanged);
   let selecting = false,
+    captureId,
     pointer,
     raf;
   const mark = document.createElement('div');
@@ -474,6 +475,7 @@ import {
   }
   function stop() {
     selecting = false;
+    captureId = undefined;
     pointer = undefined;
     box.style.visibility = '';
     syncInteraction();
@@ -516,8 +518,9 @@ import {
     });
   }
   function cancelPick() {
+    const id = captureId;
     stop();
-    chrome.runtime.sendMessage({ type: 'capture-cancelled' }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'capture-cancelled', captureId: id }).catch(() => {});
   }
   function pickPointerDown(event) {
     if (event.button !== 0 || !pickTarget(event)) {
@@ -547,6 +550,7 @@ import {
     event.stopImmediatePropagation();
     const rect = selected.tagName === 'IMG' ? selected.getBoundingClientRect() : null;
     const payload = snapshot(selected);
+    const id = captureId;
     stop();
     if (rect) {
       box.style.visibility = 'hidden';
@@ -555,6 +559,7 @@ import {
     chrome.runtime
       .sendMessage({
         type: 'capture',
+        captureId: id,
         payload,
         imageRect:
           rect
@@ -619,7 +624,7 @@ import {
       box.style.visibility = '';
       syncInteraction();
     }
-    if (message.type === 'cancel-pick') stop();
+    if (message.type === 'cancel-pick' && (message.captureId === undefined || message.captureId === captureId)) stop();
     if (['apply-floating-layout', 'floating-layout-state', 'restore-floating-layout', 'reset-floating'].includes(message.type)) {
       const operation = layoutQueue.then(() => handleLayoutMessage(message));
       layoutQueue = operation.catch(() => {});
@@ -641,6 +646,7 @@ import {
       cancelInteraction();
       stop();
       selecting = true;
+      captureId = message.captureId;
       if (document.activeElement === host) frame.blur();
       syncInteraction();
       mark.hidden = true;
