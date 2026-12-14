@@ -1,13 +1,13 @@
 <!--
 @created 2026-11-03
-@description 介绍 DSQuick 的安装方式、API 聊天、网页 Agent 与数据权限
+@description 介绍 ReasonQuick 的安装方式、API 聊天、网页 Agent 与数据权限
 @author yunhungo
 -->
 <p align="center">
   <img src="src-tauri/icons/128x128.png" width="84" height="84" alt="">
 </p>
 
-<h1 align="center">DSQuick</h1>
+<h1 align="center">ReasonQuick</h1>
 
 <p align="center">
   面向 Chrome 和桌面的 AI 聊天工具，支持 DeepSeek、豆包和自定义 API。<br>
@@ -15,33 +15,35 @@
 </p>
 
 <p align="center">
-  <a href="https://chromewebstore.google.com/detail/dsquick/hlkmfhppbioekgogacneaefppejlhjgl">Chrome 应用商店</a> ·
-  <a href="https://github.com/yunhungo/x-deepseek-quick/releases/latest">桌面版下载</a> ·
+  <a href="https://chromewebstore.google.com/detail/hlkmfhppbioekgogacneaefppejlhjgl">Chrome 应用商店</a> ·
+  <a href="https://github.com/yunhungo/x-reason-quick/releases/latest">桌面版下载</a> ·
   <a href="#网页-agent">网页 Agent</a> ·
   <a href="docs/development.md">开发文档</a> ·
-  <a href="https://github.com/yunhungo/x-deepseek-quick/issues">反馈问题</a>
+  <a href="https://github.com/yunhungo/x-reason-quick/issues">反馈问题</a>
 </p>
 
 ## 安装
 
-日常使用可直接安装 [Chrome 扩展](https://chromewebstore.google.com/detail/dsquick/hlkmfhppbioekgogacneaefppejlhjgl) 或下载 [桌面版](https://github.com/yunhungo/x-deepseek-quick/releases/latest)。体验网页 Agent 请使用 [Chrome 开发版](#安装带网页-agent-的开发版)。
+日常使用可直接安装 [Chrome 扩展](https://chromewebstore.google.com/detail/hlkmfhppbioekgogacneaefppejlhjgl) 或下载 [桌面版](https://github.com/yunhungo/x-reason-quick/releases/latest)。需要提前体验最新功能时，可安装 [Chrome 开发版](#安装-chrome-开发版)。
 
 | 平台 | 安装说明 |
 | --- | --- |
-| Chrome 116 及以上 | 在应用商店点击「添加至 Chrome」，将 DSQuick 固定到工具栏。 |
-| macOS | 选择 Apple Silicon（`aarch64`）或 Intel（`x86_64`）对应的 `.dmg`，将 DSQuick 拖入「应用程序」。 |
+| Chrome 116 及以上 | 在应用商店点击「添加至 Chrome」，将 ReasonQuick 固定到工具栏。 |
+| macOS | 选择 Apple Silicon（`aarch64`）或 Intel（`x86_64`）对应的 `.dmg`，将应用拖入「应用程序」。 |
 | Windows x64 | 运行以 `x64-setup.exe` 结尾的安装程序。 |
 | Debian / Ubuntu x64 | 用系统软件包管理器安装以 `amd64.deb` 结尾的文件。 |
 
+历史版本可能仍显示旧名称。商店版可直接更新。开发版请保留原加载路径，以便 Chrome 继续使用已有的会话、脚本和设置。
+
 发布页提供 `SHA256SUMS.txt` 用于校验下载文件。macOS 安装包使用临时签名，未经 Apple 公证。Windows 安装包未使用发布证书签名。
 
-### 安装带网页 Agent 的开发版
+### 安装 Chrome 开发版
 
-网页 Agent 已包含在 [`main` 分支](https://github.com/yunhungo/x-deepseek-quick/tree/main) 中。使用 Git 和 Node.js 22.12 或更高版本构建扩展。
+使用 Git 和 Node.js 22.12 或更高版本构建扩展。
 
 ```sh
-git clone https://github.com/yunhungo/x-deepseek-quick.git
-cd x-deepseek-quick
+git clone https://github.com/yunhungo/x-reason-quick.git
+cd x-reason-quick
 npm ci
 npm run build:extension
 ```
@@ -52,11 +54,11 @@ npm run build:extension
 
 ### Chrome 扩展
 
-点击浏览器工具栏的 DSQuick 图标，打开悬浮窗或固定侧栏。用左上角菜单切换 DeepSeek、豆包或 API 聊天。选中一段文字后点击采集按钮，即可将选区作为附件发送。也可以选择网页元素、图片或整页正文。
+点击浏览器工具栏的 ReasonQuick 图标，打开悬浮窗或固定侧栏。用左上角菜单切换 DeepSeek、豆包或 API 聊天。选中一段文字后点击采集按钮，即可将选区作为附件发送。也可以选择网页元素、图片或整页正文。
 
 按 <kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>（macOS）或 <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>D</kbd>（其他平台）可快速唤起扩展。在 `chrome://extensions/shortcuts` 中可修改快捷键。
 
-[观看网页选区演示（35 秒）](https://github.com/user-attachments/assets/18e05584-a51e-4680-83d6-9675772613c5) · [下载 MP4](docs/media/dsquick-web-demo.mp4)
+[观看网页选区演示（35 秒）](https://github.com/user-attachments/assets/18e05584-a51e-4680-83d6-9675772613c5) · [下载 MP4](docs/media/reasonquick-web-demo.mp4)
 
 ### 桌面应用
 
@@ -84,7 +86,7 @@ npm run build:extension
 | 清理广告占位 | “隐藏列表里的推广卡片，收起空白，保留右侧热门话题。” |
 | 调整阅读样式 | “给文章加夜间模式，降低背景亮度，保留图片原色。” |
 
-读图需要支持图片输入的模型（如 DeepSeek Flash）。请让目标图片出现在当前标签页的可见区域。Agent 可按帖文定位配图并截取可见部分，发送给当前模型。若 Chrome 提示需要截图授权，请在来源页点击工具栏上的 DSQuick 图标。
+读图需要支持图片输入的模型（如 DeepSeek Flash）。请让目标图片出现在当前标签页的可见区域。Agent 可按帖文定位配图并截取可见部分，发送给当前模型。若 Chrome 提示需要截图授权，请在来源页点击工具栏上的 ReasonQuick 图标。
 
 ### 试用与复用脚本
 
@@ -93,6 +95,8 @@ npm run build:extension
 点击标题栏的 **JS** 图标查看本站脚本。点击脚本名称可查看运行状态。启用「自动运行」后，扩展会在匹配页面本地执行已保存的脚本，无需再次调用模型。要修改脚本，可在输入框用 `@` 引用它，或将它拖入聊天框。
 
 ## 权限与数据
+
+[Chrome 扩展隐私政策](docs/privacy.md)
 
 | 站点权限 | Agent 可以做什么 |
 | --- | --- |
@@ -108,7 +112,7 @@ npm run build:extension
 
 [开发、构建与发布](docs/development.md) · [实现与故障排查](docs/implementation.md) · [网页 Agent 设计](docs/browser-agent-design.md)
 
-提交 [Issue](https://github.com/yunhungo/x-deepseek-quick/issues) 时，请提供版本号、平台、复现步骤与预期结果。涉及 API 时请注明接口类型，并从截图和日志中移除密钥、私人网址和会话内容。
+提交 [Issue](https://github.com/yunhungo/x-reason-quick/issues) 时，请提供版本号、平台、复现步骤与预期结果。涉及 API 时请注明接口类型，并从截图和日志中移除密钥、私人网址和会话内容。
 
 ## 许可证
 

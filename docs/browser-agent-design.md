@@ -1,11 +1,11 @@
 <!--
 @created 2026-12-11
-@description 调研浏览器 Agent 主流设计并给出 DSQuick 的交互 Agent 技术方案
+@description 调研浏览器 Agent 主流设计并给出 ReasonQuick 的交互 Agent 技术方案
 @author yunhungo
 -->
-# DSQuick 浏览器交互 Agent 技术方案
+# ReasonQuick 浏览器交互 Agent 技术方案
 
-> 目标：把 DSQuick 从“能读当前网页”推进到“能在用户自己的浏览器里，可靠地完成多步操作”，同时保住现有的本地优先、自带 Key、轻量扩展的产品边界。
+> 目标：把 ReasonQuick 从“能读当前网页”推进到“能在用户自己的浏览器里，可靠地完成多步操作”，同时保住现有的本地优先、自带 Key、轻量扩展的产品边界。
 
 ## 0. 结论
 
@@ -79,7 +79,7 @@ API 聊天接入网页观察、点击与回执、截图、表单、附件上传�
 
 ### 1.1 已有基础
 
-DSQuick 目前是“Chrome 扩展 + Tauri 桌面端”的双端产品：
+ReasonQuick 目前是“Chrome 扩展 + Tauri 桌面端”的双端产品：
 
 | 层 | 现状 | 对 Agent 的价值 |
 | --- | --- | --- |
@@ -152,23 +152,23 @@ flowchart LR
 | **Perplexity Comet** | 独立 Chromium 浏览器 + Sidecar | 页面 + 内部扩展 | 内部扩展/CDP（据公开逆向分析），点击/滚动/输入 | 显示点击/滚动位置；停止/接手 | 动作可视化、Sidecar 交互 | 独立浏览器、安全面大、生态受限 |
 | **ChatGPT Atlas** | 独立 AI 浏览器 | 页面 + 截图 | 浏览器内 Agent | 逐步确认/接管 | 早期 Agent 交互范式 | **2026-08-09 已停止服务**，能力并入 ChatGPT 桌面端 + Chrome 扩展 |
 | **Nanobrowser** | 开源 Chrome 扩展，侧栏 | 可访问性树 + 布局 | `chrome.debugger` + Puppeteer 帧管理；真实输入 | Ask/Auto 两种模式；站点 Allow/Ask/Block；提交/发送/删除/上传需确认；支付/密码/验证码/授权永远交给用户；任务标签组 | 确定性控制层、ref 失效、回执三态、权限模式、敏感步骤接管 | 需要 `debugger`；单扩展维护成本高；社区项目 |
-| **BrowserOS** | Chromium 分支 | 浏览器原生 | 本地 Agent + MCP | 本地模型/BYOK；Agent Mode | 本地优先、Agent 与浏览器深度集成 | 维护 Chromium 分支成本极高，不适合 DSQuick |
+| **BrowserOS** | Chromium 分支 | 浏览器原生 | 本地 Agent + MCP | 本地模型/BYOK；Agent Mode | 本地优先、Agent 与浏览器深度集成 | 维护 Chromium 分支成本极高，不适合 ReasonQuick |
 
 几个关键信号：
 
-- **独立 AI 浏览器不是唯一答案。** Atlas 在上线不到一年后停止服务，能力转向桌面端和 Chrome 扩展；Comet/BrowserOS 则要长期维护 Chromium 分支。对 DSQuick 来说，扩展是成本最低、离用户当前页面最近、也最容易分发的形态。
+- **独立 AI 浏览器不是唯一答案。** Atlas 在上线不到一年后停止服务，能力转向桌面端和 Chrome 扩展；Comet/BrowserOS 则要长期维护 Chromium 分支。对 ReasonQuick 来说，扩展是成本最低、离用户当前页面最近、也最容易分发的形态。
 - **“能操作”与“敢操作”是两件事。** Claude、Gemini、Copilot、Nanobrowser 都把大量设计放在权限、确认、停止、接手上，而不是只堆动作数量。
 - **窗口/侧栏是主界面。** 所有产品都把 Agent 放在用户当前页面旁边，而不是让用户跳到另一个聊天窗口。
 
 ### 2.2 框架与协议
 
-| 方案 | 核心设计 | 对 DSQuick 的启示 |
+| 方案 | 核心设计 | 对 ReasonQuick 的启示 |
 | --- | --- | --- |
 | **Playwright MCP** | 用可访问性快照而不是截图；每个元素有 `ref`；动作后自动返回新快照；`browser_find` 只返回匹配子树；截图/视觉模式用于 Canvas 等场景 | 文本优先、ref 定位、按需观察、导航后 ref 失效 |
-| **Chrome DevTools MCP** | 基于 CDP/Puppeteer，能看网络、控制台、性能、截图，工具面很全 | CDP 能力最强，但工具面大、权限重；DSQuick 只取所需子集 |
+| **Chrome DevTools MCP** | 基于 CDP/Puppeteer，能看网络、控制台、性能、截图，工具面很全 | CDP 能力最强，但工具面大、权限重；ReasonQuick 只取所需子集 |
 | **Stagehand** | `act/observe/extract` 三个原语；`observe` 先发现候选动作，`act` 可确定性重放；支持变量占位符避免密钥进入模型；支持 iframe/shadow DOM；动作缓存 | 观察与执行分离；单步动作比多步自然语言可靠；密钥用占位符 |
 | **Browser Use 1.0** | Agent 在持久 Python REPL 里写代码，直接调 CDP；有 `max_steps/timeout`、动作高亮、`sensitive_data`、judge | 预算、动作高亮、敏感数据隔离值得借鉴；但“让模型写代码执行”不适合扩展的安全边界 |
-| **Nanobrowser 控制层** | 确定性层，不含模型；ref 绑定 (tab, frame, document, backend node)；动作前检查可见/稳定/可用/未被遮挡；回执区分“已派发/页面有反应/达到预期”；页面内容只作为数据；提交/支付/删除必须用户确认 | 最接近 DSQuick 的目标架构，可直接借鉴其不变量与回执模型 |
+| **Nanobrowser 控制层** | 确定性层，不含模型；ref 绑定 (tab, frame, document, backend node)；动作前检查可见/稳定/可用/未被遮挡；回执区分“已派发/页面有反应/达到预期”；页面内容只作为数据；提交/支付/删除必须用户确认 | 最接近 ReasonQuick 的目标架构，可直接借鉴其不变量与回执模型 |
 | **WebDriver BiDi** | W3C 跨浏览器自动化协议，事件驱动、双向通信 | 适合未来独立自动化端/桌面端；扩展内仍以 `chrome.debugger` 为入口 |
 | **WebMCP** | 网站把能力注册为结构化工具，Agent 直接调用；Chrome 146 Canary 起有早期预览（需开启实验 flag） | 未来补充：有 WebMCP 的站点优先用站点工具，没有才回退到 DOM 操作；v1 不依赖 |
 | **WAI-ARIA** | role/name/state 的标准语义 | 可访问性树比 CSS 选择器更接近“用户看到的可操作元素” |
@@ -189,7 +189,7 @@ flowchart LR
 
 **分歧：**
 
-| 决策 | 选项 A | 选项 B | DSQuick 的判断 |
+| 决策 | 选项 A | 选项 B | ReasonQuick 的判断 |
 | --- | --- | --- | --- |
 | 执行通道 | DOM 合成事件（无新权限） | CDP/`debugger`（真实输入） | 先 A，后 B；B 独立构建 |
 | Agent 结构 | 单循环 + 工具 | Planner/Navigator 多 Agent | 单循环；任务复杂度用工具和提示解决 |
@@ -244,15 +244,15 @@ flowchart LR
 
 **发布建议：**
 
-- `DSQuick`（现有扩展）：用现有权限验证 DOM 交互、可见截图和脚本试运行。沿用同一扩展身份，复用本机聊天、Key 和脚本库。
-- `DSQuick Agent Precision`（P3，可选）：根据实测覆盖率决定是否另加 `debugger` 构建。独立扩展 ID 的本机数据隔离，分发前需定导入方案。
+- `ReasonQuick`（现有扩展）：用现有权限验证 DOM 交互、可见截图和脚本试运行。沿用同一扩展身份，复用本机聊天、Key 和脚本库。
+- `ReasonQuick Agent Precision`（P3，可选）：根据实测覆盖率决定是否另加 `debugger` 构建。独立扩展 ID 的本机数据隔离，分发前需定导入方案。
 - 合并的前提：交互成功率、误操作率、用户投诉、商店审核都达标；否则长期保持两个包，或把 Agent 能力作为企业版/高级版单独分发。
 
 **界面形态：**
 
 - 主界面：Chrome 固定侧栏（`sidePanel`），因为它是浏览器 UI，不随页面导航销毁。
 - 悬浮面板：保留给“快速问一句/读当前页/跑脚本”；开始交互任务时提示“长任务请使用固定侧栏”，或自动切换到侧栏。
-- 每个标签页一个任务；Agent 自己打开的标签页放进 “DSQuick Agent” 标签组，任务结束不自动关闭用户标签。
+- 每个标签页一个任务；Agent 自己打开的标签页放进 “ReasonQuick Agent” 标签组，任务结束不自动关闭用户标签。
 - 默认只操作来源标签页；跨标签/新来源需要用户确认。
 
 **模型边界：**
@@ -480,7 +480,7 @@ export type Result = {
 
 **CDP 引擎的现实边界：**
 
-- `chrome.debugger.attach` 会在页面顶部显示“DSQuick 已开始调试此浏览器”之类的提示条；用户必须知情。
+- `chrome.debugger.attach` 会在页面顶部显示“ReasonQuick 已开始调试此浏览器”之类的提示条；用户必须知情。
 - 打开 DevTools 会导致调试器断开；任务要暂停并提示。
 - 企业策略（`runtime_blocked_hosts`、DLP、截图禁用）可能拒绝 attach 或限制能力；要捕获并降级。
 - `debugger` 能读取/修改浏览器数据，必须严格限制 attach 范围、任务结束立即 detach、绝不在后台静默 attach。
@@ -503,7 +503,7 @@ export type Result = {
 **页面高亮与浮层：**
 
 - 动作前在目标元素上画 1–2 秒的高亮框（fixed 定位、pointer-events:none、最高 z-index、Shadow DOM 隔离）。
-- 页面右上/右下显示状态胶囊：“DSQuick · 第 3/15 步 · 点击「加入购物车」” + 停止按钮。
+- 页面右上/右下显示状态胶囊：“ReasonQuick · 第 3/15 步 · 点击「加入购物车」” + 停止按钮。
 - 截图前隐藏高亮/胶囊；页面 CSS 不能影响浮层（Shadow DOM + all:initial）。
 - 浮层不能抢焦点、不能改变布局、不能拦截页面点击（除了停止按钮的小区域）。
 
@@ -578,7 +578,7 @@ export type Result = {
 | 脚本操作 | 运行指定脚本或保存本轮稿件 | 自动模式可试运行受限样式。保存始终由用户确认 |
 | 敏感交互 | 已识别的密码、支付、验证码字段和需要输入的浏览器弹窗 | 交给用户在页面上处理 |
 
-> 说明：Claude 目前把“购买/金融交易/创建账号/处理卡号”等列为禁止动作；Gemini/Copilot 则是在购买/发帖前确认。DSQuick v1 建议更保守：支付和账号创建直接交给用户/禁止，先不做“代付”。
+> 说明：Claude 目前把“购买/金融交易/创建账号/处理卡号”等列为禁止动作；Gemini/Copilot 则是在购买/发帖前确认。ReasonQuick v1 建议更保守：支付和账号创建直接交给用户/禁止，先不做“代付”。
 
 **站点规则：**
 
@@ -650,7 +650,7 @@ export type Result = {
 | 决定是否允许 | 站点和操作挤在一句话里。密码字段也会先询问，点允许后才告知无法执行 | 确认框显示操作目标，站点信息保留在权限菜单。提交需要单独授权。表单填写审批前先检查字段，已识别的敏感字段直接交给用户 |
 | 暂停或断线 | 已经点击过网页后，可能同时看到「继续回答」与「继续网页任务」 | 网页任务进行中在发送键位置提供「暂停」。中断后按当前问题和实际进度选择一个恢复入口 |
 
-[Claude in Chrome 权限指南](https://support.claude.com/en/articles/12902446-claude-in-chrome-permissions-guide)把权限选择放在输入区，便于发送前确认。[Gemini in Chrome 任务指南](https://support.google.com/chrome/answer/16821166)把接手、恢复和停止放在任务流程里，便于中途介入。DSQuick 在输入区提供权限菜单，在输入框上方悬浮显示当前请求。操作结果随消息保留，详细记录按需展开。开关使用独立的按下状态，保持读屏名称不变，遵循 [WAI-ARIA 切换按钮模式](https://www.w3.org/WAI/ARIA/apg/patterns/button/)。权限菜单沿用工作台的键盘导航，参考 [WAI-ARIA 菜单按钮模式](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/)。
+[Claude in Chrome 权限指南](https://support.claude.com/en/articles/12902446-claude-in-chrome-permissions-guide)把权限选择放在输入区，便于发送前确认。[Gemini in Chrome 任务指南](https://support.google.com/chrome/answer/16821166)把接手、恢复和停止放在任务流程里，便于中途介入。ReasonQuick 在输入区提供权限菜单，在输入框上方悬浮显示当前请求。操作结果随消息保留，详细记录按需展开。开关使用独立的按下状态，保持读屏名称不变，遵循 [WAI-ARIA 切换按钮模式](https://www.w3.org/WAI/ARIA/apg/patterns/button/)。权限菜单沿用工作台的键盘导航，参考 [WAI-ARIA 菜单按钮模式](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/)。
 
 #### 聊天中的动作与结果
 
@@ -727,7 +727,7 @@ idle
 
 - 沿用工具调用能力判断。支持工具调用与思考并存的接口可以在思考档位使用网页 Agent。
 - 核对页面的截图随步骤展开。用户要求查看的截图放在回复末尾。支持图像工具结果的模型会在后续步骤收到图片，其余模型收到截图状态。
-- 不同 Provider 的工具调用格式由 AI SDK 适配；DSQuick 只维护“工具 schema + 执行结果”，不写 Provider 特判。
+- 不同 Provider 的工具调用格式由 AI SDK 适配；ReasonQuick 只维护“工具 schema + 执行结果”，不写 Provider 特判。
 - 上下文：快照/回执都按字符预算裁剪；Provider 有 prompt caching 时保持系统提示稳定。
 - 失败：429/5xx/网络错误交给现有 `requestError`；工具执行错误转为 `Result.error` 给模型，不抛到 UI。
 - 成本：一次 10 步任务预计 30k–80k input tokens；在 UI 里显示步数/粗略 token，沿用现有 usage 统计。

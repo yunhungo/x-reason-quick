@@ -122,5 +122,5 @@ jobs:
             gh release upload "$RELEASE_TAG" release/* SHA256SUMS.txt --clobber
           else
             gh release create "$RELEASE_TAG" release/* SHA256SUMS.txt \
-              --verify-tag --draft --generate-notes --title "DSQuick $RELEASE_TAG"
+              --verify-tag --draft --generate-notes --title "ReasonQuick $RELEASE_TAG"
           fi

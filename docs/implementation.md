@@ -9,7 +9,7 @@
 
 ## 输入法兼容
 
-macOS 通过公开的 `WKWebViewConfiguration.applicationNameForUserAgent` 追加 `DSQuick/<版本> Safari` 兼容标识，保留 WebKit 自动生成的系统和引擎信息，启用官网的已有兼容分支。微信输入法实测会在 `compositionend` 后 13ms 发出 `Enter / keyCode 229 / isComposing=false`，超过官网 10ms 的组词状态保留时间。因此适配器在允许的站点、macOS WebKit 编辑区内，仅阻止 `Enter + 229` 进入网页快捷键处理；不取消原生输入法默认动作，不拦截普通 Enter，不依赖计时器或组词状态。更新时用真实微信输入法检查回车确认英文、空格确认中文、正常回车发送及 Shift+回车换行。
+macOS 通过公开的 `WKWebViewConfiguration.applicationNameForUserAgent` 追加 `ReasonQuick/<版本> Safari` 兼容标识，保留 WebKit 自动生成的系统和引擎信息，启用官网的已有兼容分支。微信输入法实测会在 `compositionend` 后 13ms 发出 `Enter / keyCode 229 / isComposing=false`，超过官网 10ms 的组词状态保留时间。因此适配器在允许的站点、macOS WebKit 编辑区内，仅阻止 `Enter + 229` 进入网页快捷键处理；不取消原生输入法默认动作，不拦截普通 Enter，不依赖计时器或组词状态。更新时用真实微信输入法检查回车确认英文、空格确认中文、正常回车发送及 Shift+回车换行。
 
 ## 磨砂和网站适配
 
@@ -86,14 +86,14 @@ Gemini 的访客响应设置了 `Secure; HttpOnly; SameSite=None` 的 `NID` 和 
 
 ### 网页 Agent
 
-| 方案 | 网页观察 | 操作与复用 | 适合 DSQuick 的部分 |
+| 方案 | 网页观察 | 操作与复用 | 适合 ReasonQuick 的部分 |
 | --- | --- | --- | --- |
 | Playwright MCP | 可访问性树包含角色、名称和临时元素引用，视觉模式补充坐标 | 用快照引用定位元素，页面变化后重新观察 | 参考精简快照和文档生命周期。Playwright 也用于扩展端到端测试。 [快照](https://playwright.dev/mcp/snapshots) · [Chrome 扩展测试](https://playwright.dev/docs/chrome-extensions) |
 | Stagehand | `observe` 定位元素，`extract` 按 schema 提取信息 | 将观察结果交给 `act`，同一动作可缓存重放 | 借鉴观察和执行分立。适合已有 Playwright 或 CDP 浏览器会话的流程。 [Stagehand API](https://github.com/browserbase/stagehand/blob/main/packages/docs/v3/references/stagehand.mdx) · [动作复用](https://github.com/browserbase/stagehand/blob/main/packages/docs/v3/references/act.mdx) |
-| Browser Use | 每步从 DOM 状态构造索引化元素，再选择动作 | 在可配置的步数内运行观察与操作循环 | 借鉴按需重复观察和步数预算。DSQuick 的工具循环复用现有 AI SDK。 [Browser Use](https://github.com/browser-use/browser-use) · [循环与原语](https://github.com/browserbase/skills/blob/main/skills/browser-use-to-stagehand/references/guide.md) |
+| Browser Use | 每步从 DOM 状态构造索引化元素，再选择动作 | 在可配置的步数内运行观察与操作循环 | 借鉴按需重复观察和步数预算。ReasonQuick 的工具循环复用现有 AI SDK。 [Browser Use](https://github.com/browser-use/browser-use) · [循环与原语](https://github.com/browserbase/skills/blob/main/skills/browser-use-to-stagehand/references/guide.md) |
 | Stylus 与 Chrome User Scripts | 按站点或页面匹配规则 | Stylus 管理站点样式。Chrome User Scripts 为用户提供的任意 JS 提供专用执行环境，需要相应 Chrome 版本和用户开关 | 借鉴作用范围和本地复用。主题与页面广告隐藏通过扩展打包的 CSSOM 操作即可实现。 [Stylus](https://github.com/openstyles/stylus) · [Chrome User Scripts](https://developer.chrome.com/docs/extensions/reference/api/userScripts) |
 
-网页状态可以从可访问性树、DOM、截图或浏览器调试协议读取。可访问性树适合语义定位，DOM 能提供生成主题所需的选择器和样式，截图能补充 Canvas 等视觉内容。WebDriver BiDi 可作为独立自动化端的控制协议。DSQuick 选用本地 DOM 快照，提取 HTML 语义与 WAI-ARIA 标注。 [WAI-ARIA](https://www.w3.org/TR/wai-aria-1.2/) · [Playwright 视觉模式](https://playwright.dev/agent-cli/vision-mode) · [WebDriver BiDi](https://www.w3.org/TR/webdriver-bidi/)
+网页状态可以从可访问性树、DOM、截图或浏览器调试协议读取。可访问性树适合语义定位，DOM 能提供生成主题所需的选择器和样式，截图能补充 Canvas 等视觉内容。WebDriver BiDi 可作为独立自动化端的控制协议。ReasonQuick 选用本地 DOM 快照，提取 HTML 语义与 WAI-ARIA 标注。 [WAI-ARIA](https://www.w3.org/TR/wai-aria-1.2/) · [Playwright 视觉模式](https://playwright.dev/agent-cli/vision-mode) · [WebDriver BiDi](https://www.w3.org/TR/webdriver-bidi/)
 
 API 聊天沿用 AI SDK 的 `ToolLoopAgent`。启用网页 Agent 后，`inspectPage` 绑定来源标签页的主文档 ID 和 URL，按需返回语义元素、可见文字和颜色，可用 CSS 选择器或关键词缩小范围。查询参数、片段、输入控件、编辑区和嵌套框架不进入快照，原始快照只进入本轮模型上下文。脚本生成与网页观察是独立工具。模型可以根据用户给出的信息直接生成，也可以在同一轮多次查看网页。 [AI SDK 工具调用](https://ai-sdk.dev/docs/ai-sdk-core/tools-and-tool-calling) · [MCP Tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools) · [Chrome Scripting](https://developer.chrome.com/docs/extensions/reference/api/scripting)
 
