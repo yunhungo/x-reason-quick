@@ -26,6 +26,7 @@ const { AgentMenu } = await server.ssrLoadModule('/extension/workspace/AgentMenu
 const { parsePageScript } = await server.ssrLoadModule('/extension/web-agent/script-parser.ts');
 const { codeLimit, hostPermission, matchesPage } = await server.ssrLoadModule('/extension/web-agent/script-contract.ts');
 const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
+const { querySnapshot } = await server.ssrLoadModule('/extension/web-agent/page-query.ts');
 const { prepareAgentMessages } = await server.ssrLoadModule('/extension/workspace/request-context.ts');
 const { createPageTools } = await server.ssrLoadModule('/extension/web-agent/chat-tools.ts');
 const { parseHistory, historyPrefix } = await server.ssrLoadModule('/extension/workspace/conversation-history.ts');
@@ -662,4 +663,19 @@ test('site policy permits only low risk automation, rechecks mode and enforces p
   session.checkClick = async () => 'confirm';
   assert.equal((await tools.submitPageForm.execute(input, options)).status, 'needs-user');
   assert.deepEqual(sent, ['auto']);
+});
+
+test('local JS projects only requested fields, bounds work, and has no host or DOM access', () => {
+  const data = { elements: [{ name: 'a', count: 2 }, { name: 'b', count: 3 }], title: 'not requested' };
+  const copy = JSON.stringify(data);
+  assert.deepEqual(querySnapshot('const a = page.elements; return a.filter(x => x.count > 2).map(x => x.name)', data), { result: ['b'] });
+  assert.deepEqual(querySnapshot('return page.elements.reduce((s,x) => s+x.count, 0)', data), { result: 5 });
+  assert.deepEqual(querySnapshot('page.elements.toSorted((a,b)=>b.count-a.count)[0].name', data), { result: 'b' });
+  for (const invalid of ['globalThis', 'page.constructor', 'page.elements[0].count = 9', 'fetch("x")',
+    'document.cookie', 'page.elements.map(x=>x["__proto__"])', 'while(true){}', 'return (', '0'.repeat(1700)])
+    assert(querySnapshot(invalid, data).error);
+  const large = { elements: Array(400).fill({ name: 'X'.repeat(150) }) };
+  assert(querySnapshot('return page.elements', large).error);
+  assert(querySnapshot('return page.elements.map(x=>page.elements.map(y=>y.name))', large).error);
+  assert.equal(JSON.stringify(data), copy);
 });

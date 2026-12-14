@@ -392,6 +392,43 @@ import sourceStyles from './source.scss?inline';
   function visible(element) {
     return element.checkVisibility({ checkVisibilityCSS: true });
   }
+  // Only describe the element the user picked. Do not copy HTML, field values or arbitrary attributes.
+  function describeTarget(element) {
+    const short = (value) => value?.replace(/\s+/g, ' ').trim().slice(0, 96);
+    function label(node) {
+      if (!node || node.closest(blocked) || node.isContentEditable ||
+          node.querySelector('input,textarea,select,[contenteditable]') || !visible(node)) return '';
+      return short(node.innerText);
+    }
+    const refs = element.getAttribute('aria-labelledby')?.trim().split(/\s+/).slice(0, 3) ?? [];
+    const name = short(refs.map((id) => label(document.getElementById(id))).join(' ')) ||
+      short(element.getAttribute('aria-label')) || short(element.getAttribute('alt')) ||
+      short(element.getAttribute('title')) || (element.matches('a,summary,h1,h2,h3,h4,h5,h6,[role]') ? label(element) : '');
+    const tag = element.localName;
+    const role = short(element.getAttribute('role')) || (/^h[1-6]$/.test(tag) ? 'heading' :
+      element.matches('a[href]') ? 'link' : ({ nav: 'navigation', ul: 'list', ol: 'list', li: 'listitem',
+        summary: 'button', aside: 'complementary', header: 'banner', footer: 'contentinfo' })[tag] || tag);
+    let selector;
+    let suffix = '';
+    for (let node = element, depth = 0; node && depth < 8; node = node.parentElement, depth++) {
+      const candidates = [];
+      if (node.id && node.id.length <= 80) candidates.push('#' + CSS.escape(node.id));
+      const test = node.getAttribute('data-testid');
+      if (test && test.length <= 80) candidates.push('[data-testid="' + CSS.escape(test) + '"]');
+      const cls = [...node.classList].filter((value) => value.length <= 48).slice(0, 2);
+      if (cls.length) candidates.push(node.localName + cls.map((value) => '.' + CSS.escape(value)).join(''));
+      let index = 1;
+      for (let prev = node.previousElementSibling; prev; prev = prev.previousElementSibling)
+        if (prev.localName === node.localName) index++;
+      const paths = candidates.map((value) => value + suffix);
+      suffix = node.localName + ':nth-of-type(' + index + ')' + suffix;
+      selector = [...paths, suffix]
+        .find((path) => path.length <= 220 && document.querySelector(path) === element && document.querySelectorAll(path).length === 1);
+      if (selector) break;
+      suffix = ' > ' + suffix;
+    }
+    return JSON.stringify({ role, name: name || undefined, selector });
+  }
   function snapshot(root) {
     const lines = [],
       images = [];
@@ -496,6 +533,8 @@ import sourceStyles from './source.scss?inline';
     if (!node || node === host || node.closest(blocked) ||
         node.closest('button,[role="button"],[contenteditable]:not([contenteditable="false"])'))
       return null;
+    const semantic = node.closest('a[href],summary,[role],[aria-label],[aria-labelledby]');
+    if (semantic && (semantic === node || node.matches('span,b,strong,em,svg,path'))) return semantic;
     // Prefer the nearest meaningful text block when the hit is a text wrapper.
     return ['SPAN', 'B', 'STRONG', 'EM'].includes(node.tagName)
       ? node.closest('p,li,td,th,article,section,div') || node
@@ -550,6 +589,7 @@ import sourceStyles from './source.scss?inline';
     event.stopImmediatePropagation();
     const rect = selected.tagName === 'IMG' ? selected.getBoundingClientRect() : null;
     const payload = snapshot(selected);
+    payload.text = '所选元素（网页资料）' + describeTarget(selected) + '\n' + payload.text;
     const id = captureId;
     stop();
     if (rect) {

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import { pageChanged } from './page-target';
 import type { PageTarget } from './page-target';
 import { createPageSession } from './page-session';
+import { queryLength, querySnapshot } from './page-query';
 import { capturePageImage } from './page-capture';
 import type { ShowScreenshotAccess } from './page-capture';
 import { matchesPage, pageURL, scriptDraftInput, scriptDraftSchema, styleProperties } from './script-contract';
@@ -126,13 +127,20 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
         include: optionalTools.optional(),
         query: z.string().trim().max(200).optional().describe('关键词，空串概览。只加载 include 时省略。'),
         selector: z.string().trim().min(1).max(220).optional().describe('已知的 CSS 选择器，直接读取匹配元素。'),
+        script: z.string().trim().min(1).max(queryLength).optional().describe(
+          '批量查询优先用只读 JS，仅返回结果。例 const a=page.elements.filter(e=>e.name); return a.slice(0,5).map(e=>e.name) 支持 find/some/reduce/toSorted/includes。无 DOM。'),
       }),
-      execute: async ({ query, selector, view, include }, { abortSignal }) => {
+      execute: async ({ query, selector, view, include, script }, { abortSignal }) => {
         const document = session.target();
         if (document && await readSiteMode(document.url) === 'block') return { error: '本站的网页 Agent 已停用。' };
         const selected = capabilities.observe(view, include);
-        if (include && query === undefined && !selector && !view) return { requested: include };
-        const result = await session.inspect(query ?? '', selector, abortSignal, selected);
+        if (include && query === undefined && !selector && !view && script === undefined) return { requested: include };
+        const snapshot = await session.inspect(query ?? '', selector, abortSignal, selected);
+        if ('error' in snapshot) return snapshot;
+        const { scope: _scope, ...page } = snapshot;
+        const result = script === undefined ? snapshot : {
+          ...querySnapshot(script, page), ...(snapshot.truncated && { truncated: true }),
+        };
         if (context.task && document && session.target() === document && !('error' in result)) {
           const goal = await context.task.observe((check) => session.verify(check, abortSignal), true);
           if (goal) return { ...result, ...goal };

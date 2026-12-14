@@ -1639,3 +1639,20 @@ test('whole-page capture uses the DOM source without requesting a debugging sess
   );
   assert.equal(manifest.permissions.includes('debugger'), false);
 });
+
+test('the element picker attaches a verified locator and accessible name without field values', () => {
+  const source = sourceScript.slice(sourceScript.indexOf('  function describeTarget('), sourceScript.indexOf('  function snapshot(root)'));
+  const label = { innerText: '  最新文章 ', closest: () => null, querySelector: () => null };
+  const element = { id: 'heading', localName: 'h2', classList: [], matches: () => true, closest: () => null, querySelector: () => null,
+    getAttribute: (name) => name === 'aria-labelledby' ? 'title' : null, value: 'private' };
+  function target() {
+    return JSON.parse(vm.runInNewContext(source + '; describeTarget(element)', {
+      element, blocked: 'input', visible: () => true, CSS: { escape: (value) => value },
+      document: { getElementById: () => label, querySelector: () => element, querySelectorAll: () => [element] },
+    }));
+  }
+  assert.deepEqual(target(), { name: '最新文章', role: 'heading', selector: '#heading' });
+  label.innerText = 'private';
+  label.querySelector = () => ({});
+  assert.deepEqual(target(), { role: 'heading', selector: '#heading' });
+});
