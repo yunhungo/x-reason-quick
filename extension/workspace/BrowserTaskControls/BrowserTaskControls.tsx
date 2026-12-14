@@ -16,8 +16,7 @@ export function BrowserTaskControls({ task, locked, hint, error, resume }: {
   const handoff = remaining.some(({ result }) => result === 'needs-user');
   const limit = task.status === 'limit';
   const status = limit ? '已达任务上限，请检查网页结果。' : handoff ? '请先在网页上完成操作' :
-    uncertain ? '操作结果待核对' : task.status === 'paused' ? '已暂停' :
-      task.plan && !task.plan.met ? '尚未达到目标' : '任务中断';
+    uncertain ? '操作结果待核对' : task.status === 'paused' ? '已暂停' : '任务中断';
   return <div className='browser-task-controls'>
     <span role={error ? 'alert' : 'status'}>{error || status}</span>
     {!limit && hint && <span>{hint}</span>}

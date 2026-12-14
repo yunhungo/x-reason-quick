@@ -348,6 +348,18 @@ test('recovery belongs to the latest question and distinguishes retry from resum
   }
 });
 
+test('an unmet plan after a delivered answer is not an interruption, but handoffs remain actionable', () => {
+  const task = { id: 'q', status: 'partial', steps: [], plan: { met: false } };
+  const answer = { id: 'a', role: 'assistant', parts: [{ type: 'text', text: '已提供脚本。' }] };
+  assert.equal(recoverableTask(task, 'q', answer, false), undefined);
+  assert.equal(task.plan.met, false);
+  assert.equal(recoverableTask(task, 'q', { ...answer, metadata: { outcome: 'interrupted' } }, false), task);
+  for (const result of ['needs-user', 'pending', 'partial']) {
+    const waiting = { ...task, steps: [{ result }] };
+    assert.equal(recoverableTask(waiting, 'q', answer, false), waiting);
+  }
+});
+
 test('form preflight omits values and a handoff cannot write even if the field later changes', async (t) => {
   const target = { tabId: 7, documentId: 'current-page', url: 'https://example.com/article' };
   const source = { id: target.tabId, url: target.url, host: 'example.com' };

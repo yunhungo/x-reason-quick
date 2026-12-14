@@ -4,8 +4,10 @@
  * @author yunhungo
  */
 import type { BrowserCheckpoint } from '@/extension/web-agent/browser-task';
+import { unresolved } from '@/extension/web-agent/task-runtime';
 import type { WorkspaceMessage } from '@/extension/workspace/agent';
 import { hasBrowserReceipt } from '@/extension/workspace/browser-trace';
+import { scriptOutcome } from '@/extension/workspace/script-tool-actions';
 
 export function recoverableTask(task: BrowserCheckpoint | undefined, questionId: string | undefined,
   latest: WorkspaceMessage | undefined, failed: boolean) {
@@ -13,8 +15,14 @@ export function recoverableTask(task: BrowserCheckpoint | undefined, questionId:
   // A request that failed before any page activity can safely retry the original question.
   if (failed && task.status !== 'limit' && !task.steps.length && !(latest?.role === 'assistant' &&
     (hasBrowserReceipt(latest.parts) || latest.metadata?.browserSteps?.length))) return;
-  // Older checkpoints could classify a script-only answer as partial.
-  if (!failed && task.status === 'partial' && !task.steps.length && !task.plan && latest?.role === 'assistant' &&
-      latest.metadata?.pageScripts?.length && latest.metadata.browserSteps?.at(-1)?.draftId) return;
+  // A plan may remain unverified after a final answer. Keep the checkpoint's
+  // real status without offering to replay work that needs no user action.
+  if (!failed && task.status === 'partial' && !task.steps.some(unresolved) && latest?.role === 'assistant' &&
+      !latest.metadata?.outcome && !latest.metadata?.failure) {
+    const final = latest.parts.slice().reverse().find((part) => 'toolCallId' in part || part.type === 'text' && part.text.trim());
+    const lastStep = latest.metadata?.browserSteps?.at(-1);
+    const answered = final?.type === 'text' && (lastStep?.position ?? 0) < latest.parts.length;
+    if (answered || scriptOutcome(latest) || (latest.metadata?.pageScripts?.length && lastStep?.draftId)) return;
+  }
   return task;
 }
