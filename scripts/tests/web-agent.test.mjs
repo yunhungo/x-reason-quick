@@ -363,6 +363,15 @@ test('an unmet plan after a delivered answer is not an interruption, but handoff
 test('form preflight omits values and a handoff cannot write even if the field later changes', async (t) => {
   const target = { tabId: 7, documentId: 'current-page', url: 'https://example.com/article' };
   const source = { id: target.tabId, url: target.url, host: 'example.com' };
+  // Node 22 lacks Web Locks. Model an uncontended browser lock for this test only.
+  const locks = {
+    async request(name, { signal }, run) {
+      assert.equal(name, `dsquick:page-actions:${target.tabId}`);
+      signal?.throwIfAborted();
+      return run();
+    },
+  };
+  t.mock.getter(globalThis, 'navigator', () => ({ locks }));
   const checks = [];
   const field = { name: '字段', ref: crypto.randomUUID() };
   let result = { status: 'needs-user', detail: '请在网页上自行填写。' };
