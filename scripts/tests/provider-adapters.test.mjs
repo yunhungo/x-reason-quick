@@ -1502,3 +1502,47 @@ test('a programmatic form call reaches approval as exact fields and never re-run
   assert.doesNotMatch(JSON.stringify(bodies[1].input), /小蓝|return .*订阅/);
   assert.doesNotMatch(JSON.stringify(transcript([latest])), /小蓝|return .*订阅/);
 });
+
+for (const provider of ['anthropic', 'deepseek']) {
+  test(`web image batch uploads in parallel, preserves order and reuses file IDs via ${provider}`, async t => {
+    const refs = ['i12345678.1', 'i12345678.2'];
+    const images = refs.map((ref, index) => ({ ref, mediaType: 'image/png', data: index ? 'BAUG' : 'AQID' }));
+    const messages = [
+      { id: 'q', role: 'user', parts: [{ type: 'text', text: '合并读图' }] },
+      { id: 'a', role: 'assistant', parts: [{ type: 'tool-readPageImages', toolCallId: 'pictures',
+        state: 'output-available', input: { refs }, output: { images, detail: '已读取 2/2 张配图。' } }] },
+    ];
+    const calls = [];
+    const bodies = [];
+    const barrier = Promise.withResolvers();
+    t.mock.method(globalThis, 'fetch', async (input, init) => {
+      if (new URL(input).pathname === '/files') {
+        const file = init.body.get('file');
+        assert.equal(file.type, 'image/png');
+        assert.equal(init.body.get('purpose'), 'user_data');
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        calls.push(bytes[0]);
+        if (bytes[0] === 1) await barrier.promise;
+        else barrier.resolve();
+        return Response.json({ id: `file-api-${bytes[0]}`, expires_at: Math.floor(Date.now() / 1000) + 3600 });
+      }
+      bodies.push(JSON.parse(init.body));
+      return Response.json({ error: { message: 'fixture request captured' } }, { status: 400 });
+    });
+    const agent = await createAgent({ ...openai, connection: { provider, model: 'deepseek-flash' },
+      baseURL: provider === 'anthropic' ? messagesFlash.baseURL : 'https://api.deepseek.com',
+      effort: provider === 'anthropic' ? 'high' : 'off', useWebAgent: true }, 'fixture-key');
+    for (let i = 0; i < 2; i++) {
+      const stream = await agent.stream({ messages: await convertToModelMessages(messages, { tools: agent.tools }), onError() {} });
+      await stream.consumeStream();
+    }
+    assert.deepEqual(calls.sort(), [1, 4]);
+    assert.equal(bodies.length, 2);
+    for (const body of bodies) {
+      const result = body.messages.at(-1).content;
+      const blocks = provider === 'anthropic' ? result.find(part => part.type === 'tool_result').content : result;
+      assert.deepEqual(blocks.filter((_, i) => i % 2).map(part => (part.source ?? part).file_id), ['file-api-1', 'file-api-4']);
+      assert.doesNotMatch(JSON.stringify(body), /AQID|BAUG/);
+    }
+  });
+}

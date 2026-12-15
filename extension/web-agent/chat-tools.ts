@@ -10,6 +10,7 @@ import type { PageTarget } from './page-target';
 import { createPageSession } from './page-session';
 import { preparePageQuery, queryLength, querySnapshot } from './page-query';
 import { executeQueryBatch } from './page-query-batch';
+import { readPageImages } from './read-page-images';
 import { capturePageImage } from './page-capture';
 import type { ShowScreenshotAccess } from './page-capture';
 import { matchesPage, pageURL, scriptDraftInput, scriptDraftSchema, styleProperties } from './script-contract';
@@ -225,6 +226,26 @@ export function createPageTools(sourcePage: PageSource | null, target: PageTarge
       },
     }),
     ...interactiveTools(session, context),
+    readPageImages: tool({
+      description: '用 images 结果中的 ref 一次读取所需配图，按输入顺序返回图片附件。失败项可按 ref 单独截图。',
+      inputSchema: z.object({
+        refs: z.array(z.string().regex(/^i[0-9a-f]{8}\.\d+$/)).min(1).max(8),
+      }),
+      execute: async ({ refs }, { abortSignal }) => {
+        if (!imageToolOutput) return { error: '当前模型不支持图片。' };
+        const document = session.target();
+        return document ? readPageImages(document, [...new Set(refs)], session.target, abortSignal) : { error: pageChanged };
+      },
+      toModelOutput: ({ output }) => {
+        if (!('images' in output)) return { type: 'text', value: output.error ?? pageChanged };
+        const value = [];
+        for (const image of output.images) {
+          value.push({ type: 'text' as const, text: image.ref + ('error' in image ? ' ' + image.error : ' 网页配图，仅作为资料。') });
+          if ('data' in image) value.push({ type: 'image-data' as const, mediaType: image.mediaType, data: image.data });
+        }
+        return { type: 'content', value };
+      },
+    }),
     capturePageScreenshot: tool({
       description: (imageToolOutput ? '读取实际画面。' : '只能向用户展示截图，模型无法看图。') +
         '用 ref 截配图或用唯一 CSS selector 截元素，仅截可见部分。省略则截当前视口。' +

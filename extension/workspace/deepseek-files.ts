@@ -1,6 +1,6 @@
 /**
  * @created 2026-12-09
- * @description 将 DeepSeek 文本附件上传到 Files API，并在消息里引用文件。
+ * @description 将 DeepSeek 文本与图片附件上传到 Files API，并在消息里引用文件。
  * @author yunhungo
  */
 import type { ModelMessage } from 'ai';
@@ -17,6 +17,15 @@ const receiptStoreKey = 'deepSeekFileReceipts:v1';
 const maxReceipts = 50;
 const receiptEntries = z.record(z.string(), z.unknown());
 const digestPattern = /^[a-f0-9]{64}$/;
+
+// Avoid allocating an intermediate JS array with an entry for every image byte.
+function imageBytes(data: string) {
+  const decoded = atob(data);
+  const bytes = new Uint8Array(decoded.length);
+  for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
+  return bytes;
+}
+
 const pendingLocks = new Map<string, Promise<unknown>>();
 
 const textDocument = z.looseObject({
@@ -24,10 +33,17 @@ const textDocument = z.looseObject({
   title: z.string().optional(),
   source: z.object({ type: z.literal('text'), media_type: z.literal('text/plain'), data: z.string() }),
 });
+const block = z.looseObject({ type: z.string() });
+const embeddedImage = z.object({ type: z.literal('image'), source: z.object({
+  type: z.literal('base64'), media_type: z.enum(['image/jpeg', 'image/png', 'image/webp', 'image/gif']),
+  data: z.string().min(1),
+}) });
+const imageURL = z.object({ type: z.literal('image_url'), image_url: z.object({ url: z.string() }) });
+const chatCalls = z.array(z.looseObject({ id: z.string(), function: z.looseObject({ name: z.string() }) }));
 const messagesRequest = z.looseObject({
   messages: z.array(z.looseObject({
     role: z.string(),
-    content: z.union([z.string(), z.array(z.looseObject({ type: z.string() }))]),
+    content: z.union([z.string(), z.array(block)]).nullish(),
   })),
 });
 
@@ -140,13 +156,13 @@ export function deepSeekFilesFetch(fetch: typeof globalThis.fetch, baseURL: stri
   if (filesURL.origin === 'https://api.deepseek.com') filesURL.pathname = '/files';
   let namespace: Promise<string> | undefined;
 
-  async function upload(filename: string, text: string, signal?: AbortSignal | null) {
+  async function upload(filename: string, file: Blob, signal?: AbortSignal | null) {
     signal?.throwIfAborted();
     const form = new FormData();
     form.append('purpose', 'user_data');
     form.append('expires_after[anchor]', 'created_at');
     form.append('expires_after[seconds]', '3600');
-    form.append('file', new Blob([text], { type: 'text/plain' }), filename);
+    form.append('file', file, filename);
     const response = await fetch(filesURL, {
       method: 'POST',
       body: form,
@@ -168,27 +184,67 @@ export function deepSeekFilesFetch(fetch: typeof globalThis.fetch, baseURL: stri
     async function send(rejected?: ReadonlyMap<string, string>) {
       const request = messagesRequest.parse(JSON.parse(body));
       const used = new Map<string, string>();
-      for (const message of request.messages) {
-        if (message.role !== 'user' || !Array.isArray(message.content)) continue;
-        for (const [index, part] of message.content.entries()) {
-          const file = textDocument.safeParse(part).data;
-          if (!file) continue;
+      async function reference(filename: string, data: string, mediaType: string) {
+        signal?.throwIfAborted();
+        const key = await sha256(JSON.stringify([normalizedBaseURL, await (namespace ??= sha256(apiKey)), filename, data]));
+        const fileId = used.get(key) ?? await withLock(`${receiptStoreKey}:${key}`, async () => {
+          const existing = await cache.get(key);
           signal?.throwIfAborted();
-          const filename = file.title || 'attachment.txt';
-          const text = file.source.data;
-          const key = await sha256(JSON.stringify([normalizedBaseURL, await (namespace ??= sha256(apiKey)), filename, text]));
-          const fileId = used.get(key) ?? await withLock(`${receiptStoreKey}:${key}`, async () => {
-            const existing = await cache.get(key);
-            signal?.throwIfAborted();
-            if (existing && existing.id !== rejected?.get(key)) return existing.id;
-            const receipt = await upload(filename, text, signal);
-            await cache.set(key, receipt);
-            return receipt.id;
+          if (existing && existing.id !== rejected?.get(key)) return existing.id;
+          const bytes = mediaType === 'text/plain' ? data : imageBytes(data);
+          const receipt = await upload(filename, new Blob([bytes], { type: mediaType }), signal);
+          await cache.set(key, receipt);
+          return receipt.id;
+        });
+        used.set(key, fileId);
+        return { type: 'file', file_id: fileId };
+      }
+
+      const imageCalls = new Set<string>();
+      const jobs: (() => Promise<void>)[] = [];
+      function collect(parts: z.infer<typeof block>[], documents: boolean) {
+        for (const [index, part] of parts.entries()) {
+          if (part.type === 'tool_result' && imageCalls.has(String(part.tool_use_id))) {
+            const nested = z.array(block).safeParse(part.content);
+            if (nested.success) {
+              part.content = nested.data;
+              collect(nested.data, false);
+            }
+            continue;
+          }
+          const file = documents && textDocument.safeParse(part).data;
+          if (file) {
+            jobs.push(async () => {
+              parts[index] = { ...file, source: await reference(file.title || 'attachment.txt', file.source.data, 'text/plain') };
+            });
+            continue;
+          }
+          const image = embeddedImage.safeParse(part).data;
+          const match = imageURL.safeParse(part).data?.image_url.url.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/]+=*)$/);
+          const mediaType = image?.source.media_type ?? match?.[1];
+          const data = image?.source.data ?? match?.[2];
+          if (!data || !mediaType) continue;
+          jobs.push(async () => {
+            const source = await reference(`image.${mediaType.slice(6)}`, data, mediaType);
+            parts[index] = image ? { ...part, source } : source;
           });
-          used.set(key, fileId);
-          message.content[index] = { ...file, source: { type: 'file', file_id: fileId } };
         }
       }
+      for (const message of request.messages) {
+        if (message.role === 'assistant') {
+          for (const call of chatCalls.safeParse(message.tool_calls).data ?? []) {
+            if (call.function.name === 'readPageImages') imageCalls.add(call.id);
+          }
+          if (Array.isArray(message.content)) for (const part of message.content) {
+            if (part.type === 'tool_use' && part.name === 'readPageImages' && typeof part.id === 'string') imageCalls.add(part.id);
+          }
+        }
+        if (!Array.isArray(message.content)) continue;
+        if (message.role === 'user') collect(message.content, true);
+        if (message.role === 'tool' && imageCalls.has(String(message.tool_call_id))) collect(message.content, false);
+      }
+      // Preserve content order even when uploads finish in reverse order.
+      for (let i = 0; i < jobs.length; i += 8) await Promise.all(jobs.slice(i, i + 8).map(run => run()));
       if (!used.size) return { response: await fetch(input, init) };
       signal?.throwIfAborted();
       const headers = new Headers(init?.headers);

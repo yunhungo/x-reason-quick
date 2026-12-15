@@ -73,19 +73,19 @@ const convertUsage: NonNullable<OpenAICompatibleProviderSettings['convertUsage']
 
 // The compatible SDK stringifies tool content arrays. Supply DeepSeek's native
 // blocks through its per-result override before the SDK serializes any bytes.
-const screenshotBlocks: LanguageModelMiddleware = {
+const pageImageBlocks: LanguageModelMiddleware = {
   specificationVersion: 'v3',
   async transformParams({ params }) {
     const prompt = params.prompt.map((message) => {
       if (message.role !== 'tool') return message;
       const content = message.content.map((part) => {
-        if (part.type !== 'tool-result' || part.toolName !== 'capturePageScreenshot' || part.output.type !== 'content') return part;
+        if (part.type !== 'tool-result' || !['capturePageScreenshot', 'readPageImages'].includes(part.toolName) || part.output.type !== 'content') return part;
         const blocks = part.output.value.map((block) => {
           if (block.type === 'image-data') {
             return { type: 'image_url', image_url: { url: `data:${block.mediaType};base64,${block.data}` } };
           }
           if (block.type === 'text') return { type: 'text', text: block.text };
-          throw new Error('无法识别网页截图格式。');
+          throw new Error('无法识别网页图像格式。');
         });
         return {
           ...part, output: { type: 'text' as const, value: '' },
@@ -131,7 +131,7 @@ function createCompatibleModel({ connection, effort, serviceTier, webSearch }: M
     },
   }).chatModel(connection.model);
   const middleware: LanguageModelMiddleware[] = [];
-  if (supportsScreenshotToolImages(connection)) middleware.push(screenshotBlocks);
+  if (supportsScreenshotToolImages(connection)) middleware.push(pageImageBlocks);
   if (search) middleware.push(chatCitations);
   return middleware.length ? wrapLanguageModel({ model, middleware }) : model;
 }
@@ -218,7 +218,8 @@ export function createModel(options: ModelOptions, apiKey: string) {
   return modelAdapter(options.connection.provider).createModel(options, {
     baseURL: options.baseURL,
     apiKey,
-    fetch: usesDeepSeekFiles(options.connection)
+    fetch: usesDeepSeekFiles(options.connection) ||
+      (options.connection.provider === 'deepseek' && supportsScreenshotToolImages(options.connection))
       ? deepSeekFilesFetch(fetch, options.baseURL, apiKey, options.deepSeekFileCache ?? createDeepSeekFileCache())
       : fetch,
   });

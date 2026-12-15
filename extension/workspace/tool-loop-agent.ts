@@ -70,7 +70,7 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
   if (webAgentEnabled) {
     instructions.push('\n' + webAgentInstructions + '\n');
     instructions.push(vision
-      ? '读图必须用 capturePageScreenshot，优先传 images 的 ref 逐张截取，无法定位时再截当前视口。'
+      ? '读图先用 inspectPage 的 images 定位，一次用 readPageImages 传入全部相关 refs，合并分析。仅对读取失败的图片、画布、布局或用户要求截图时用 capturePageScreenshot。'
       : '当前模型只能读取图注，截图仅供用户查看。');
     if (siteMode === 'read') instructions.push('此站点仅允许观察，向用户说明操作未执行。');
     if (siteMode === 'block') instructions.push('用户停用了本站网页 Agent。');
@@ -120,7 +120,8 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
       const currentMode = webAgentEnabled && source ? await readSiteMode(source.url) : siteMode;
       if (siteMode !== 'block' && currentMode === 'block') throw new Error('本站的网页 Agent 已停用。');
       const restricted = currentMode === 'read' || Boolean(context.task?.actionBlock());
-      const pageTools = webAgentEnabled ? capabilitiesForPage.active(siteMode, precision, restricted) : [];
+      const pageTools = webAgentEnabled ? capabilitiesForPage.active(siteMode, precision, restricted)
+        .filter(name => vision || name !== 'readPageImages') : [];
       const finalStep = webAgentEnabled && (stepNumber + 1 >= taskBudget.perRequest ||
         (context.task?.get().modelSteps ?? 0) >= taskBudget.modelSteps);
       const activeTools = finalStep ? [] : [...(pageToolEnabled ? ['readPage' as const] : []), ...pageTools,

@@ -9,7 +9,7 @@ import type { SiteMode } from './site-policy';
 
 const groups = {
   base: ['inspectPage'],
-  screenshot: ['capturePageScreenshot'],
+  screenshot: ['readPageImages', 'capturePageScreenshot'],
   plan: ['planPageTask'],
   actions: ['clickPageElement'],
   forms: ['fillPageFields', 'submitPageForm'],
@@ -21,7 +21,7 @@ const groups = {
 
 export const pageToolNames = Object.values(groups).flat();
 type PageTool = typeof pageToolNames[number];
-const readOnly = new Set<PageTool>(['inspectPage', 'capturePageScreenshot', 'planPageTask',
+const readOnly = new Set<PageTool>(['inspectPage', 'readPageImages', 'capturePageScreenshot', 'planPageTask',
   'listPageScripts', 'readPageScript', 'proposePageScript', 'revisePageScript']);
 export const pageViews = z.enum(['read', 'controls', 'form', 'styles', 'images']);
 export type PageView = z.infer<typeof pageViews>;

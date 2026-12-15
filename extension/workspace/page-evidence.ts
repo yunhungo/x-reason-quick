@@ -97,7 +97,7 @@ export function pageEvidence(messages: ModelMessage[], budget = 60_000) {
     for (const part of message.content) {
       if (part.type !== 'tool-result') continue;
       const { output, toolName } = part;
-      if (toolName === 'capturePageScreenshot') {
+      if (toolName === 'capturePageScreenshot' || toolName === 'readPageImages') {
         if (output.type === 'content' && output.value.some((item) => item.type === 'image-data')) {
           if (newStep) {
             for (const previous of screenshots) outputs.set(previous, { type: 'text', value: '旧网页图像已省略。' });

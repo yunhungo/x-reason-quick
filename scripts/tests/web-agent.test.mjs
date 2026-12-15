@@ -263,7 +263,7 @@ test('visual requests and rendered image observations expose capture without cha
   const tools = createPageTools(null, null, true, { capabilities, session });
   const images = await tools.inspectPage.execute({ view: 'images', query: '作者', selector: 'article' }, {});
   assert.equal(images.elements[0].ref, ref);
-  assert.deepEqual(capabilities.active('read', false, false), ['inspectPage', 'capturePageScreenshot']);
+  assert.deepEqual(capabilities.active('read', false, false), ['inspectPage', 'readPageImages', 'capturePageScreenshot']);
   const capture = tools.capturePageScreenshot;
   assert.ok(capture.inputSchema.safeParse({ ref }).success);
   assert.ok(!capture.inputSchema.safeParse({ ref: 'e12345678.1' }).success);
@@ -1137,4 +1137,34 @@ test('form programs match enabled option labels, reject ambiguities and keep err
     input: { script: 'return {城市:"private"}' }, errorText: 'Invalid input: private' };
   const history = transcript([{ role: 'assistant', id: 'error', parts: [error] }]);
   assert.doesNotMatch(JSON.stringify(history), /private/);
+});
+
+test('image tools accept only located references and never save image bytes to the trace', async t => {
+  const target = { tabId: 5, documentId: 'doc', url: 'https://example.org' };
+  const original = globalThis.chrome;
+  t.after(() => { if (original === undefined) delete globalThis.chrome; else globalThis.chrome = original; });
+  const refs = ['i12345678.1', 'i12345678.2'];
+  let blocked = false;
+  let runs = 0;
+  globalThis.chrome = { storage: { local: { get: async () => blocked ? { [sitePolicyKey]: { [target.url]: 'block' } } : {} } },
+    scripting: { executeScript: async ({ args, target: destination }) => {
+      runs++;
+      assert.deepEqual(destination.documentIds, ['doc']);
+      assert.deepEqual(args[1], refs);
+      return [{ result: [{ ref: refs[0], mediaType: 'image/jpeg', data: 'privateBytes' }, { ref: refs[1], error: '失效' }] }];
+    } } };
+  const tool = createPageTools(null, target, true).readPageImages;
+  assert.equal(tool.inputSchema.safeParse({ refs: ['https://example.org'] }).success, false);
+  const input = { refs: [...refs, refs[0]] };
+  const output = await tool.execute(input, {});
+  const content = tool.toModelOutput({ output });
+  assert.equal(content.value[1].data, 'privateBytes');
+  assert.match(content.value[2].text, /失效/);
+  const { browserTrace } = await server.ssrLoadModule('/extension/workspace/browser-trace.ts');
+  const trace = browserTrace([{ type: 'tool-readPageImages', toolCallId: 'a', state: 'output-available', input, output }], [0], false);
+  assert.match(trace[0].result, /1\/2/);
+  assert.doesNotMatch(JSON.stringify(trace), /privateBytes/);
+  blocked = true;
+  assert.ok((await tool.execute(input, {})).error);
+  assert.equal(runs, 1);
 });
