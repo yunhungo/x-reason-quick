@@ -79,9 +79,21 @@
   scrollbar-width: thin;
   scroll-padding-block-start: var(--conversation-bar-height);
 }
+// Keep the scroll range stable when the jump button appears. Exclude its
+// strip from painting and hit testing without resizing the viewport.
+.conversation-feed:not([data-following]):has(+ .composer-shell .scroll-latest:enabled) {
+  --jump-inset: var(--agent-action);
+  scroll-padding-block-end: var(--jump-inset);
+  clip-path: inset(0 0 var(--jump-inset));
+  mask-image: linear-gradient(to top, transparent var(--jump-inset), black calc(var(--jump-inset) + var(--agent-lg)));
+}
 .conversation-empty { margin: auto auto 0; padding: 20px var(--reading-gutter); text-align: center; }
-.thread-column:has(.conversation-empty) .composer-shell { margin-block-end: auto; margin-block-start: 0; }
-:root[data-embedded='true'] .thread-column:has(.conversation-empty) .composer-shell { margin-block: auto 0; }
+:root[data-embedded='true'] .conversation-empty { margin-block-end: auto; }
+// Center the welcome heading and composer together in a standalone workspace.
+:root:not([data-embedded='true']) .conversation:has(.conversation-empty) {
+  .conversation-feed { flex-basis: auto; }
+  &::after { content: ''; flex: 1; }
+}
 .conversation-empty h1 { font-family: var(--font-display); font-size: clamp(23px, 3vw, 33px); font-weight: 600; letter-spacing: -.03em; text-wrap: balance; }
 .conversation-transcript {
   --turn-space: 30px;
@@ -99,7 +111,12 @@
 }
 .conversation-transcript:empty { display: none; }
 .conversation-error .composer-prompt-body { color: var(--error); }
-.composer-shell { padding: 8px var(--reading-gutter) max(14px, env(safe-area-inset-bottom)); }
+.composer-shell {
+  flex: none;
+  position: relative;
+  z-index: 4;
+  padding: var(--agent-sm) var(--reading-gutter) max(14px, env(safe-area-inset-bottom));
+}
 :root[data-embedded='true'] {
   --reading-gutter: clamp(12px, 3.2vw, 20px);
 }
@@ -114,23 +131,19 @@
     }
   }
 }
-:root[data-embedded='true'] .composer-shell { padding-block: var(--agent-sm) max(var(--agent-md), env(safe-area-inset-bottom)); }
+:root[data-embedded='true'] .composer-shell { padding-block-end: max(var(--agent-md), env(safe-area-inset-bottom)); }
 
-.composer-shell { position: sticky; z-index: 4; bottom: 0; margin-top: auto; background: var(--canvas); }
-.composer-shell::before {
-  content: '';
-  position: absolute;
-  inset-inline: 0;
-  inset-block-end: 100%;
-  block-size: 22px;
-  background: linear-gradient(to bottom, transparent, var(--canvas));
-  pointer-events: none;
+.scroll-latest.icon-control {
+  inline-size: var(--agent-action);
+  block-size: var(--agent-action);
+  min-block-size: var(--agent-action);
+  border-radius: 50%;
+  background: var(--popover);
+  border-color: var(--line-strong);
+  box-shadow: var(--composer-shadow);
 }
-:root[data-floating='true'] .composer-shell { background: transparent; }
-:root[data-floating='true'] .composer-shell::before { display: none; }
-.scroll-latest { border-radius: 50%; background: var(--canvas); border-color: var(--line); box-shadow: var(--shadow); }
 .conversation-feed[data-following] { overflow-anchor: none; }
-.conversation-feed[data-following] .scroll-latest,
+.conversation-feed[data-following] + .composer-shell .scroll-latest,
 .composer-shell:has(.composer-float > :not(.scroll-latest), .composer-scripts) .scroll-latest,
 .scroll-latest:disabled { display: none; }
 .continue-reply { justify-self: start; color: var(--accent-text); font-size: 13px; }

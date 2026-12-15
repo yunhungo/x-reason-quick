@@ -35,7 +35,7 @@ type Props = {
 export function Thread({ toolbar, composer, prompt, children, pricing, onOpenSettings, onQuote, onJumpQuote, transcriptRef,
   quoteJumpActive, quoteDisabled, attachmentDisabled }: Props) {
   const aui = useAui();
-  const { viewport, column } = useThreadFollow(quoteJumpActive);
+  const { viewport, column, resume } = useThreadFollow(quoteJumpActive);
   const [imageDragging, setImageDragging] = useState(false);
   const [dropError, setDropError] = useState('');
   const current = useRef({ disabled: attachmentDisabled, mounted: true });
@@ -76,29 +76,31 @@ export function Thread({ toolbar, composer, prompt, children, pricing, onOpenSet
       }, () => { if (current.current.mounted) setDropError('无法读取拖入的图片。'); });
     }}>
   <ThreadPrimitive.Root className='conversation' data-image-dragging={imageDragging && !attachmentDisabled || undefined}>
-    <ThreadPrimitive.Viewport className='conversation-feed' ref={viewport} autoScroll={false} scrollToBottomOnRunStart={false}>
-      {toolbar}
-      <div className='thread-column' ref={column}>
-        <AuiIf condition={(s) => s.thread.isEmpty}>
-          <div className='conversation-empty'><h1>有什么想聊的？</h1></div>
-        </AuiIf>
-        <div className='conversation-transcript' ref={transcriptRef} tabIndex={-1}>
-          <ThreadPrimitive.Messages>{renderMessage}</ThreadPrimitive.Messages>
-          {children}
-        </div>
-        <ThreadPrimitive.ViewportFooter className='composer-shell'>
-          <div className='composer-float'>
-            <ThreadPrimitive.ScrollToBottom behavior='instant' className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'>
-              <WorkspaceIcon name='chevron-down' />
-            </ThreadPrimitive.ScrollToBottom>
-            {prompt}
+    <ThreadPrimitive.ViewportProvider>
+      <ThreadPrimitive.Viewport className='conversation-feed' ref={viewport} autoScroll={false} scrollToBottomOnRunStart={false}>
+        {toolbar}
+        <div className='thread-column' ref={column}>
+          <AuiIf condition={(s) => s.thread.isEmpty}>
+            <div className='conversation-empty'><h1>有什么想聊的？</h1></div>
+          </AuiIf>
+          <div className='conversation-transcript' ref={transcriptRef} tabIndex={-1}>
+            <ThreadPrimitive.Messages>{renderMessage}</ThreadPrimitive.Messages>
+            {children}
           </div>
-          {composer}
-          <span className='conversation-drop-hint'>松开添加图片或文件</span>
-          {dropError && <p className='conversation-drop-error' role='status'>{dropError}</p>}
-        </ThreadPrimitive.ViewportFooter>
+        </div>
+      </ThreadPrimitive.Viewport>
+      <div className='composer-shell'>
+        <div className='composer-float'>
+          <ThreadPrimitive.ScrollToBottom behavior='instant' onClick={resume} className='scroll-latest icon-control' aria-label='回到最新消息' title='回到最新消息'>
+            <WorkspaceIcon name='chevron-down' />
+          </ThreadPrimitive.ScrollToBottom>
+          {prompt}
+        </div>
+        {composer}
+        <span className='conversation-drop-hint'>松开添加图片或文件</span>
+        {dropError && <p className='conversation-drop-error' role='status'>{dropError}</p>}
       </div>
-    </ThreadPrimitive.Viewport>
+    </ThreadPrimitive.ViewportProvider>
     {!quoteDisabled && <SelectionQuoteBar transcriptRef={transcriptRef} onQuote={onQuote} />}
   </ThreadPrimitive.Root>
   </ComposerPrimitive.AttachmentDropzone>;

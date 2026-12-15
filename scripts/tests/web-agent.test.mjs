@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { AssistantRuntimeProvider, useExternalStoreRuntime } from '@assistant-ui/react';
+import { fromHtml } from 'hast-util-from-html';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createServer } from 'vite';
@@ -132,6 +133,9 @@ test('the page prompt sits above the composer outside the transcript and offers 
     }, '已有消息'));
   }
   const html = renderToStaticMarkup(createElement(Fixture, { siteChanged: false }));
+  const root = fromHtml(html, { fragment: true }).children.find((node) => node.properties?.className?.includes('conversation'));
+  const panes = root.children.map((node) => node.properties?.className?.[0]);
+  assert.deepEqual(panes.slice(0, 2), ['conversation-feed', 'composer-shell'], 'messages scroll independently of the composer');
   assert.match(html, /conversation-transcript.*已有消息.*composer-shell.*composer-float.*点击「展开评论」.*拒绝.*允许.*chat-composer/s);
   const prompt = html.match(/<section class="composer-prompt.*?<\/section>/s)[0];
   assert.equal(prompt.match(/<button\b/g).length, 2);

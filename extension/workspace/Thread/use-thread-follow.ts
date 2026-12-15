@@ -84,8 +84,7 @@ export function followThread(feed: HTMLElement, column: HTMLElement) {
   }, passive);
   feed.addEventListener('click', (event) => {
     if (!(event.target instanceof Element)) return;
-    if (event.target.closest('.scroll-latest')) resume();
-    else if (event.target.closest('[data-message-id] details:not([open]) > summary')) pause();
+    if (event.target.closest('[data-message-id] details:not([open]) > summary')) pause();
   }, { ...passive, capture: true });
   const observer = new ResizeObserver(resize);
   observer.observe(column);
@@ -112,5 +111,5 @@ export function useThreadFollow(quoteJumpActive: boolean) {
   // Tool approvals and continuations start another SDK run for the same question.
   useLayoutEffect(() => { follow.current?.resume(); }, [question]);
   useLayoutEffect(() => { if (quoteJumpActive) follow.current?.pause(); }, [quoteJumpActive]);
-  return { viewport, column };
+  return { viewport, column, resume: () => follow.current?.resume() };
 }

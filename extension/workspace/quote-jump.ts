@@ -78,10 +78,8 @@ export function jumpToQuotedSource(transcript: HTMLElement, quote: MessageQuote,
 
   const feedRect = feed.getBoundingClientRect();
   const bar = feed.querySelector('.conversation-bar')?.getBoundingClientRect();
-  const footer = feed.querySelector('.composer-shell')?.getBoundingClientRect();
   const top = Math.max(feedRect.top, bar?.bottom ?? feedRect.top);
-  const bottom = Math.min(feedRect.bottom, footer?.top ?? feedRect.bottom);
-  const height = Math.max(0, bottom - top);
+  const height = Math.max(0, feedRect.bottom - top);
   const rect = range?.getBoundingClientRect();
   const passage = rect && (rect.width || rect.height) ? rect : target.getBoundingClientRect();
   message.focus({ preventScroll: true });

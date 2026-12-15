@@ -104,11 +104,9 @@ test('selection captures an exact occurrence and jump opens reasoning, scrolls t
   reply.dataset = { messageId: 'reply\'one', role: 'assistant' };
   const transcript = element('div', 'conversation-transcript', reply);
   const bar = element('header', 'conversation-bar');
-  const footer = element('div', 'composer-shell');
-  const feed = element('div', 'conversation-feed', bar, transcript, footer);
+  const feed = element('div', 'conversation-feed', bar, transcript);
   bar.getBoundingClientRect = () => rect(100, 42);
-  footer.getBoundingClientRect = () => rect(510, 80);
-  feed.getBoundingClientRect = () => rect(100, 490);
+  feed.getBoundingClientRect = () => rect(100, 410);
   feed.scrollTop = 50;
   const scrolls = [];
   feed.scrollTo = (options) => scrolls.push(options);
