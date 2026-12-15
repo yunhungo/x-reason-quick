@@ -159,7 +159,7 @@ const adapters = {
     },
     providerOptions({ effort, serviceTier }: ModelOptions): { openai: OpenAIResponsesProviderOptions } {
       return { openai: {
-        store: false,
+        store: false, parallelToolCalls: true,
         ...(effort !== 'off' ? { reasoningEffort: effort, forceReasoning: true } : {}),
         ...(serviceTier !== 'auto' ? { serviceTier } : {}),
       } };

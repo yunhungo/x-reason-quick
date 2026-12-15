@@ -1139,6 +1139,25 @@ test('form programs match enabled option labels, reject ambiguities and keep err
   assert.doesNotMatch(JSON.stringify(history), /private/);
 });
 
+test('independent reads overlap, mutations wait and later reads see the updated page', async () => {
+  const { schedulePageTools } = await server.ssrLoadModule('/extension/web-agent/tool-scheduler.ts');
+  const events = [];
+  const hold = Promise.withResolvers();
+  const tools = schedulePageTools({
+    inspectPage: { execute: async () => { events.push('read'); await hold.promise; } },
+    readPageImages: { execute: async () => { events.push('images'); } },
+    clickPageElement: { execute: async () => { events.push('change'); throw new Error('blocked'); } },
+    readPageScript: { execute: async () => { events.push('after'); } },
+  });
+  const done = Promise.allSettled(Object.values(tools).map(tool => tool.execute({}, {})));
+  await Promise.resolve();
+  assert.deepEqual(events, ['read', 'images']);
+  hold.resolve();
+  const settled = await done;
+  assert.equal(settled[2].status, 'rejected');
+  assert.deepEqual(events, ['read', 'images', 'change', 'after']);
+});
+
 test('image tools accept only located references and never save image bytes to the trace', async t => {
   const target = { tabId: 5, documentId: 'doc', url: 'https://example.org' };
   const original = globalThis.chrome;

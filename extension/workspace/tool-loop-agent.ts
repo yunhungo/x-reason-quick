@@ -17,6 +17,7 @@ import { rejectsSearch } from './search-compatibility';
 import { compactContext, modelWindow } from './context-budget';
 import type { WindowSize, ContextUsage } from './context-budget';
 import { prepareAgentMessages } from './request-context';
+import { schedulePageTools } from '@/extension/web-agent/tool-scheduler';
 import { createPageTools } from '@/extension/web-agent/chat-tools';
 import type { PageContext } from '@/extension/web-agent/chat-tools';
 import { createPageCapabilities, webAgentInstructions } from '@/extension/web-agent/page-capabilities';
@@ -150,8 +151,8 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
     },
     tools: {
       ...(searchTool && { web_search: searchTool }),
-      ...createPageTools(webAgentEnabled ? source : null, target, vision, context,
-        siteMode === 'auto', options.showScreenshotAccess),
+      ...schedulePageTools(createPageTools(webAgentEnabled ? source : null, target, vision, context,
+        siteMode === 'auto', options.showScreenshotAccess)),
       readPage: tool({
         description: '读取用户已选中的来源网页文字，发送前需用户确认。',
         inputSchema: z.object({}),

@@ -1546,3 +1546,53 @@ for (const provider of ['anthropic', 'deepseek']) {
     }
   });
 }
+
+test('one model step overlaps page text and image discovery, then one batch delivers both files without screenshots', { timeout: 5000 }, async t => {
+  const original = globalThis.chrome;
+  t.after(() => { if (original === undefined) delete globalThis.chrome; else globalThis.chrome = original; });
+  const target = { tabId: source.id, documentId: 'page', url: source.url };
+  const refs = ['i12345678.1', 'i12345678.2'];
+  const started = new Set();
+  const ready = Promise.withResolvers();
+  async function read(view) {
+    started.add(view);
+    if (started.size === 2) ready.resolve();
+    await ready.promise;
+    return { view, elements: view === 'images' ? refs.map(ref => ({ ref })) : [{ name: '指南' }] };
+  }
+  const session = { target: () => target, inspect: () => read('read'), inspectImages: () => read('images') };
+  let batches = 0;
+  globalThis.chrome = {
+    storage: { local: { get: async () => ({}) } },
+    scripting: { executeScript: async ({ args }) => {
+      assert.deepEqual(args[1], refs);
+      batches++;
+      return [{ result: refs.map((ref, i) => ({ ref, data: i ? 'BAUG' : 'AQID', mediaType: 'image/jpeg' })) }];
+    } },
+  };
+  const requests = [];
+  let uploads = 0;
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (new URL(url).pathname === '/files') {
+      return Response.json({ id: `file-api-${++uploads}`, expires_at: Math.floor(Date.now() / 1000) + 3600 });
+    }
+    requests.push(JSON.parse(init.body));
+    const step = requests.length;
+    if (step > 2) return responseStream([plainReply]);
+    const inputs = step === 1 ? [{ view: 'read' }, { view: 'images', query: '指南' }] : [{ refs }];
+    return responseStream([{ choices: [{ index: 0, delta: {
+      tool_calls: inputs.map((input, index) => ({ index, id: `call-${step}-${index}`, type: 'function',
+        function: { name: step === 1 ? 'inspectPage' : 'readPageImages', arguments: JSON.stringify(input) } })),
+    }, finish_reason: 'tool_calls' }] }]);
+  });
+  const agent = await createAgent({ ...openai, baseURL: 'https://api.deepseek.com', useWebAgent: true,
+    effort: 'off', connection: { provider: 'deepseek', model: 'deepseek-flash' }, browserContext: { session } }, 'fixture-key');
+  const stream = await agent.stream({ prompt: '总结这里的指南' });
+  await stream.consumeStream();
+  assert.equal(await stream.text, '普通回复');
+  assert.equal(requests.length, 3);
+  assert.ok(requests[1].tools.some(tool => tool.function.name === 'readPageImages'));
+  assert.equal(batches, 1);
+  assert.equal(uploads, 2);
+  assert.equal(requests[2].messages.at(-1).content.filter(part => part.type === 'file').length, 2);
+});
