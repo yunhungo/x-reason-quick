@@ -121,7 +121,9 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
       if (siteMode !== 'block' && currentMode === 'block') throw new Error('本站的网页 Agent 已停用。');
       const restricted = currentMode === 'read' || Boolean(context.task?.actionBlock());
       const pageTools = webAgentEnabled ? capabilitiesForPage.active(siteMode, precision, restricted) : [];
-      const activeTools = [...(pageToolEnabled ? ['readPage' as const] : []), ...pageTools,
+      const finalStep = webAgentEnabled && (stepNumber + 1 >= taskBudget.perRequest ||
+        (context.task?.get().modelSteps ?? 0) >= taskBudget.modelSteps);
+      const activeTools = finalStep ? [] : [...(pageToolEnabled ? ['readPage' as const] : []), ...pageTools,
         ...(searchTool && !searchRejected ? ['web_search' as const] : [])];
       const prepared = prepareAgentMessages(usesDeepSeekFiles(connection) ? deepSeekDocumentMessages(messages) : messages, {
         keepToolHistory: pageToolEnabled,
@@ -137,6 +139,12 @@ export async function createAgent(options: RequestOptions, apiKey: string, onSea
       previousTokens = undefined;
       folded = compact.folded;
       options.onContext?.({ ...window, used: compact.used, folded, estimated: true });
+      if (finalStep) return {
+        activeTools, messages: compact.messages, toolChoice: 'none' as const,
+        // Some providers inject hosted search independently of activeTools.
+        model: webSearch ? await createModel({ ...options, webSearch: false }, apiKey) : model,
+        system: baseInstructions + '\n本轮已到最后一步，不再调用工具。根据已有证据直接回答，列明未完成或无法核实的部分，不得声称已完成未验证的操作。',
+      };
       return { activeTools, messages: compact.messages };
     },
     tools: {

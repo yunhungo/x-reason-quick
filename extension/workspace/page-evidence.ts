@@ -73,7 +73,10 @@ export function pageEvidence(messages: ModelMessage[], budget = 60_000) {
   const queries = new Map<string, string>();
   const bases = new Map<string, Baseline>();
   const group = new Map<ToolResultPart, Output>();
-  let image: ToolResultPart | undefined;
+  // Results may arrive in separate tool messages for one assistant decision.
+  // Only a later successful capture can replace the previous batch.
+  const screenshots: ToolResultPart[] = [];
+  let newStep = false;
   let document: string | undefined;
   let used = 0;
   let id = 0;
@@ -84,6 +87,7 @@ export function pageEvidence(messages: ModelMessage[], budget = 60_000) {
     used = 0;
   }
   for (const message of messages) {
+    if (message.role === 'assistant') newStep = true;
     if (message.role === 'assistant' && Array.isArray(message.content)) {
       for (const part of message.content) {
         if (part.type === 'tool-call' && part.toolName === 'inspectPage') queries.set(part.toolCallId, JSON.stringify(part.input));
@@ -95,8 +99,12 @@ export function pageEvidence(messages: ModelMessage[], budget = 60_000) {
       const { output, toolName } = part;
       if (toolName === 'capturePageScreenshot') {
         if (output.type === 'content' && output.value.some((item) => item.type === 'image-data')) {
-          if (image) outputs.set(image, { type: 'text', value: '旧截图已省略。' });
-          image = part;
+          if (newStep) {
+            for (const previous of screenshots) outputs.set(previous, { type: 'text', value: '旧网页图像已省略。' });
+            screenshots.length = 0;
+            newStep = false;
+          }
+          screenshots.push(part);
         }
         continue;
       }

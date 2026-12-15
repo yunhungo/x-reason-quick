@@ -367,6 +367,19 @@ test('60k budget rollover retains call pairs, action receipts and goals without 
   assert.equal(lastValue(messages).snapshot, 5);
 });
 
+test('one assistant step can have separate screenshot results and the next capture replaces the whole batch', () => {
+  const shot = id => resultParts(id, 'capturePageScreenshot', {}, { type: 'content',
+    value: [{ type: 'image-data', mediaType: 'image/jpeg', data: id }] });
+  const [first, left] = shot('left');
+  const [second, right] = shot('right');
+  const pair = [question, { role: 'assistant', content: [...first.content, ...second.content] }, right, left];
+  const images = messages => project(messages).filter(message => message.role === 'tool')
+    .flatMap(message => message.content.flatMap(({ output }) => output.type === 'content' ? [output.value[0].data] : []));
+  assert.deepEqual(images(pair), ['right', 'left']);
+  assert.deepEqual(images([...pair, ...shot('new')]), ['new']);
+  assert.deepEqual(images(pair), ['right', 'left']);
+});
+
 test('image eviction counts only real screenshots and keeps errors and the original UI results', () => {
   const shot = (id) => resultParts(id, 'capturePageScreenshot', {}, { type: 'content',
     value: [{ type: 'image-data', mediaType: 'image/jpeg', data: id }] });

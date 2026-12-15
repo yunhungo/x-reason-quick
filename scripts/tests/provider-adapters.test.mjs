@@ -602,6 +602,105 @@ test('DeepSeek gateway models get fallback thinking with catalog overrides and p
 const flash = { ...openai, effort: 'off', webSearch: true, connection: { provider: 'custom', model: 'deepseek-flash' } };
 const plainReply = { choices: [{ index: 0, delta: { content: '普通回复' }, finish_reason: 'stop' }] };
 
+test('DeepSeek receives both requested illustrations together before the next model decision', async (t) => {
+  const bodies = [];
+  const refs = ['i12345678.1', 'i12345678.2'];
+  const images = ['AQID', 'BAUG'];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) return responseStream([{ choices: [{ index: 0, delta: {
+      tool_calls: refs.map((ref, index) => ({ index, id: `shot-${index}`, type: 'function',
+        function: { name: 'capturePageScreenshot', arguments: JSON.stringify({ ref }) } })),
+    }, finish_reason: 'tool_calls' }] }]);
+    return responseStream([plainReply]);
+  });
+  const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
+  const agent = await createAgent({ ...flash, useWebAgent: true, webSearch: false,
+    browserContext: { capabilities: createPageCapabilities('读图') } }, 'fixture-key');
+  agent.tools.capturePageScreenshot.execute = async ({ ref }) => ({
+    image: `data:image/jpeg;base64,${images[refs.indexOf(ref)]}`, detail: '已截取配图的可见区域。',
+  });
+  const stream = await agent.stream({ prompt: '总结网页里提到的指南' });
+  await stream.consumeStream();
+  assert.equal(await stream.text, '普通回复');
+  const results = bodies[1].messages.filter(message => message.role === 'tool');
+  assert.equal(results.length, 2);
+  for (const [index, bytes] of images.entries()) {
+    const part = results.find(result => result.tool_call_id === `shot-${index}`);
+    assert.ok(JSON.stringify(part.content).includes(`data:image/jpeg;base64,${bytes}`), JSON.stringify(part.content));
+  }
+});
+
+test('DeepSeek Messages in high thinking mode can read two pictures in the same step', async (t) => {
+  const bodies = [];
+  const refs = ['i12345678.1', 'i12345678.2'];
+  const images = ['AQID', 'BAUG'];
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    bodies.push(JSON.parse(init.body));
+    const first = bodies.length === 1;
+    return responseStream([
+      messageStart({ input_tokens: 10, output_tokens: 0 }),
+      ...(first ? refs.flatMap((ref, index) => [
+        blockStart(index, { type: 'tool_use', id: `shot-${index}`, name: 'capturePageScreenshot', input: {} }),
+        blockDelta(index, { type: 'input_json_delta', partial_json: JSON.stringify({ ref }) }), blockStop(index),
+      ]) : [blockStart(0, { type: 'text', text: '' }), blockDelta(0, { type: 'text_delta', text: '完成' }), blockStop(0)]),
+      { type: 'message_delta', delta: { stop_reason: first ? 'tool_use' : 'end_turn' }, usage: { output_tokens: 5 } },
+      messageStop,
+    ]);
+  });
+  const { createPageCapabilities } = await server.ssrLoadModule('/extension/web-agent/page-capabilities.ts');
+  const agent = await createAgent({ ...messagesFlash, source, effort: 'high', useWebAgent: true,
+    browserContext: { capabilities: createPageCapabilities('读图') } }, 'fixture-key');
+  agent.tools.capturePageScreenshot.execute = async ({ ref }) => ({
+    image: `data:image/jpeg;base64,${images[refs.indexOf(ref)]}`, detail: '已截取配图的可见区域。',
+  });
+  const stream = await agent.stream({ prompt: '总结网页里提到的指南' });
+  await stream.consumeStream();
+  assert.equal(await stream.text, '完成');
+  const results = bodies[1].messages.at(-1).content.filter(part => part.type === 'tool_result');
+  assert.equal(results.length, 2);
+  for (const [index, bytes] of images.entries()) {
+    const result = results.find(part => part.tool_use_id === `shot-${index}`);
+    assert.ok(JSON.stringify(result.content).includes(bytes), JSON.stringify(result.content));
+  }
+});
+
+test('a long browser request spends its last step answering instead of ending on a tool call', async (t) => {
+  const { taskBudget } = await server.ssrLoadModule('/extension/web-agent/task-runtime.ts');
+  let count = 0;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    count++;
+    if (!JSON.parse(init.body).tools?.length) return responseStream([plainReply]);
+    return responseStream([{ choices: [{ index: 0, delta: { tool_calls: [
+      { index: 0, id: `read-${count}`, type: 'function', function: { name: 'inspectPage', arguments: '{}' } },
+    ] }, finish_reason: 'tool_calls' }] }]);
+  });
+  const agent = await createAgent({ ...flash, useWebAgent: true, webSearch: false }, 'fixture-key');
+  agent.tools.inspectPage.execute = async () => ({ result: count });
+  const stream = await agent.stream({ prompt: '逐项读取' });
+  await stream.consumeStream();
+  assert.equal(count, taskBudget.perRequest);
+  assert.equal(await stream.finishReason, 'stop');
+  assert.equal(await stream.text, '普通回复');
+});
+
+test('last browser task step asks for a grounded answer without offering more tools', async (t) => {
+  const { taskBudget } = await server.ssrLoadModule('/extension/web-agent/task-runtime.ts');
+  let modelSteps = taskBudget.modelSteps - 1;
+  const task = { get: () => ({ modelSteps }), beginModelStep: async () => modelSteps++, actionBlock: () => false };
+  let body;
+  t.mock.method(globalThis, 'fetch', async (_, init) => {
+    body = JSON.parse(init.body);
+    return responseStream([plainReply]);
+  });
+  const agent = await createAgent({ ...flash, useWebAgent: true, browserContext: { task } }, 'fixture-key');
+  const stream = await agent.stream({ prompt: '继续' });
+  await stream.consumeStream();
+  assert.equal(await stream.text, '普通回复');
+  assert.equal(body.tools?.length ?? 0, 0);
+  assert.match(body.messages[0].content, /未完成/);
+});
+
 test('browser usage counts every model step across approval, without inventing missing cache counts', async (t) => {
   const options = { ...flash, useWebAgent: true, webSearch: false };
   fixtureStorage(t, { id: options.keyId, ...options.connection, baseURL: options.baseURL, secret: 'fixture-key' });
