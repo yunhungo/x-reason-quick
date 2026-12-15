@@ -1,12 +1,12 @@
 <!--
 @created 2026-12-14
-@description 说明 ReasonQuick 0.2.18 对网页、对话和授权数据的处理方式。
+@description 说明 ReasonQuick 0.2.19 对网页、对话和授权数据的处理方式。
 @author yunhungo
 -->
 
 # ReasonQuick Chrome 扩展隐私政策
 
-适用版本 0.2.18，更新于 2026-12-15。ReasonQuick 是独立开发的浏览器扩展。关于隐私或数据删除，可联系 admin@reasonstand.com。
+适用版本 0.2.19，更新于 2026-12-16。ReasonQuick 是独立开发的浏览器扩展。关于隐私或数据删除，可联系 admin@reasonstand.com。
 
 ## 网页内容与附件
 
@@ -44,6 +44,6 @@ ReasonQuick 按照 [Chrome 应用商店用户数据政策](https://developer.chr
 
 ReasonQuick clips the page or selection you choose. An image clip uses a visible-tab capture cropped to the chosen region. Adding an attachment to the official DeepSeek site can upload it before a message is sent. Official DeepSeek and Doubao sessions are handled by those sites. With a custom API chat, the extension sends the required conversation context and supported attachments to your configured endpoint when you send the message. Model discovery uses that endpoint and its configured credential. The dedicated selection tool asks before reading selected text. On supported providers, automatic web search is enabled by default and can be turned off. The provider and its search services may process search queries under their own policies.
 
-When you enable the web Agent and send a task, ReasonQuick may send page URLs, text, links, control details, styles, relevant scripts, action results and, for supported models, screenshots to your configured API service. Reads may occur without a separate prompt. Choose read-only, ask or automatic access per site, or turn off the Agent. Websites can receive data entered on their pages. Submitting forms, uploading files and saving scripts require confirmation. Saved style rules can run locally on matching pages with site permission. You can disable automatic execution or delete scripts in the web scripts menu.
+When you enable the web Agent and send a task, ReasonQuick may send page URLs, text, links, control details, styles, relevant scripts, action results and, for supported models, images and screenshots to your configured API service. The Agent may fetch multiple visible images without sending website cookies. The image files may include metadata and areas cropped out by the page. When using the DeepSeek Flash Files API, ReasonQuick uploads image attachments and directly retrieved page images to the configured service, requests expiration after one hour and reuses valid file IDs locally. Reads may occur without a separate prompt. Choose read-only, ask or automatic access per site, or turn off the Agent. Websites can receive data entered on their pages. Submitting forms, uploading files to a website and saving scripts require confirmation. Saved style rules can run locally on matching pages with site permission. You can disable automatic execution or delete scripts in the web scripts menu.
 
 Keys, settings, API conversations and attachments are stored in the local browser profile. ReasonQuick requests `unlimitedStorage` to keep conversations, attachments and scripts locally as they grow beyond the default extension quota. Supported official DeepSeek authentication data are temporarily held in browser-session storage for login sharing. The developer does not operate a relay for these data, sell them, or include advertising or analytics trackers. You can delete API conversations, remove a configuration, revoke optional site access or uninstall the extension. ReasonQuick uses and transfers data only to provide the features described here, in line with the Chrome Web Store User Data Policy and its Limited Use requirements. Manage data already sent and revoke keys with the respective service. Contact admin@reasonstand.com for privacy requests.

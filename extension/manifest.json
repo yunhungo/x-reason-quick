@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "ReasonQuick",
-  "version": "0.2.18",
+  "version": "0.2.19",
   "minimum_chrome_version": "116",
   "description": "在网页旁使用 DeepSeek、豆包和自定义 API 聊天，通过网页 Agent 总结内容、填写表单和管理网页脚本。",
   "permissions": [
