@@ -68,7 +68,7 @@
     border: 1px solid var(--line);
     border-radius: 10px;
   }
-  table { min-inline-size: 100%; border-collapse: collapse; font-size: .93em; font-variant-numeric: tabular-nums; }
+  table { min-inline-size: 100%; border-collapse: collapse; overflow-wrap: break-word; font-size: .93em; font-variant-numeric: tabular-nums; }
   :is(th, td) { padding: .58em .92em; text-align: start; }
   thead + tbody tr:first-child, tbody tr + tr { border-block-start: 1px solid var(--line); }
   thead { background: var(--surface-subtle); }
