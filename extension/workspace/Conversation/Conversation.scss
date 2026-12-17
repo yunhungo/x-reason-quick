@@ -79,14 +79,6 @@
   scrollbar-width: thin;
   scroll-padding-block-start: var(--conversation-bar-height);
 }
-// Keep the scroll range stable when the jump button appears. Exclude its
-// strip from painting and hit testing without resizing the viewport.
-.conversation-feed:not([data-following]):has(+ .composer-shell .scroll-latest:enabled) {
-  --jump-inset: var(--agent-action);
-  scroll-padding-block-end: var(--jump-inset);
-  clip-path: inset(0 0 var(--jump-inset));
-  mask-image: linear-gradient(to top, transparent var(--jump-inset), black calc(var(--jump-inset) + var(--agent-lg)));
-}
 .conversation-empty { margin: auto auto 0; padding: 20px var(--reading-gutter); text-align: center; }
 :root[data-embedded='true'] .conversation-empty { margin-block-end: auto; }
 // Center the welcome heading and composer together in a standalone workspace.
